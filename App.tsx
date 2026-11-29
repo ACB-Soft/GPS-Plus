@@ -16,6 +16,7 @@ import { geoidService } from './services/GeoidService';
 import { calculateResult } from './utils/MathUtils';
 import { useLanguage } from './utils/LanguageContext';
 import safeStorage from './utils/safeStorage';
+import { deletePointPhoto, deletePointPhotos } from './utils/idbStorage';
 
 const App = () => {
   const { t } = useLanguage();
@@ -477,8 +478,15 @@ const App = () => {
                 <SavedLocationsList 
                   locations={locations} 
                   settings={settings}
-                  onDelete={(id) => setLocations(prev => prev.filter(l => l.id !== id))}
+                  onDelete={(id) => {
+                    setLocations(prev => prev.filter(l => l.id !== id));
+                    void deletePointPhoto(id);
+                  }}
                   onDeleteFolder={(name) => {
+                    const folderPointIds = locations.filter(l => l.folderName === name).map(l => l.id);
+                    if (folderPointIds.length > 0) {
+                      void deletePointPhotos(folderPointIds);
+                    }
                     setLocations(prev => prev.filter(l => l.folderName !== name));
                     try {
                       const saved = safeStorage.getItem('gps_folder_order_v1.0');
@@ -503,7 +511,12 @@ const App = () => {
                   onRenamePoint={(id, newName) => setLocations(prev => prev.map(l => 
                     l.id === id ? { ...l, name: newName } : l
                   ))}
-                  onBulkDelete={(ids) => setLocations(prev => prev.filter(l => !ids.includes(l.id)))}
+                  onBulkDelete={(ids) => {
+                    if (ids.length > 0) {
+                      void deletePointPhotos(ids);
+                    }
+                    setLocations(prev => prev.filter(l => !ids.includes(l.id)));
+                  }}
                   onViewOnMap={handleViewOnMap}
                   onReorderFolders={(newOrder) => {
                     setLocations(prev => {

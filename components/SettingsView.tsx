@@ -434,7 +434,7 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
       const dataToRestore = activePayload.data;
 
       // 1. Ölçümler (gps_locations_v1.0) kurgusu
-      const currentLocsJson = localStorage.getItem('gps_locations_v1.0');
+      const currentLocsJson = safeStorage.getItem('gps_locations_v1.0');
       let currentLocations: any[] = currentLocsJson ? JSON.parse(currentLocsJson) : [];
       if (!Array.isArray(currentLocations)) currentLocations = [];
 
@@ -546,9 +546,8 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
           });
         });
 
-        // localStorage'a geri eşitleyelim (hem v1.0 hem v5.0 anahtarlarına)
+        // IndexedDB deposuna geri eşitleyelim
         safeStorage.setItem('gps_locations_v1.0', JSON.stringify(currentLocations));
-        safeStorage.setItem('gps_locations_v5.0', JSON.stringify(currentLocations));
         if (onRestoreLocations) {
           onRestoreLocations(currentLocations);
         }

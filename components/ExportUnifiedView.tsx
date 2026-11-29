@@ -6,6 +6,7 @@ import { downloadTXT } from './TxtUtils';
 import { downloadSHP } from './ShpUtils';
 import { useLanguage } from '../utils/LanguageContext';
 import safeStorage from '../utils/safeStorage';
+import { usePhotoPointIds } from '../hooks/usePointPhotos';
 
 interface Props {
   locations: SavedLocation[];
@@ -15,6 +16,8 @@ interface Props {
 
 const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs }) => {
   const { t, language } = useLanguage();
+  const photoPointIds = usePhotoPointIds();
+  const [isExportingKmz, setIsExportingKmz] = useState(false);
   const isDeveloperMode = safeStorage.getItem('developer_mode_enabled') === 'true';
   const uniqueFolders: string[] = Array.from(new Set(locations.map(l => l.folderName)));
   const [selectedFolder, setSelectedFolder] = useState<string>(uniqueFolders.length > 0 ? uniqueFolders[0] : '');
@@ -33,10 +36,20 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
   }, [selectedFolder, locations]);
 
   const getFiltered = () => filteredPoints;
-  const getSelectedPoint = () => locations.find(l => l.id === selectedPointId);
+  const projectPhotoCount = filteredPoints.filter(p => photoPointIds.has(p.id)).length;
+  const hasPhotosInSelection = projectPhotoCount > 0;
+
+  const handleGoogleEarthExport = async () => {
+    if (!hasSelection || isExportingKmz) return;
+    setIsExportingKmz(true);
+    try {
+      await downloadKML(getFiltered());
+    } finally {
+      setIsExportingKmz(false);
+    }
+  };
 
   const hasSelection = !!selectedFolder;
-  const hasPointSelection = !!selectedPointId;
 
   return (
     <div className="space-y-8 pb-10 max-w-sm mx-auto w-full">
@@ -66,16 +79,29 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
 
       <div className="space-y-2.5 border-t border-slate-100 pt-5">
         <button 
-          onClick={() => downloadKML(getFiltered())} 
-          disabled={!hasSelection} 
+          onClick={handleGoogleEarthExport} 
+          disabled={!hasSelection || isExportingKmz} 
           className={`w-full py-2.5 md:py-3.5 px-6 text-white rounded-xl md:rounded-2xl font-black text-sm md:text-base uppercase flex items-center gap-5 transition-all duration-300 shadow-xl ${
-            hasSelection ? 'bg-indigo-600 shadow-indigo-200 active:scale-[0.98]' : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
+            hasSelection && !isExportingKmz ? 'bg-indigo-600 shadow-indigo-200 active:scale-[0.98]' : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
           }`}
         >
           <div className="w-8 h-8 md:w-10 md:h-10 rounded-xl bg-white/20 flex items-center justify-center backdrop-blur-md border border-white/30 shrink-0">
-            <i className="fas fa-earth-europe text-xl"></i>
+            <i className={`fas ${isExportingKmz ? 'fa-spinner fa-spin' : 'fa-earth-europe'} text-xl`}></i>
           </div>
-          <span className="tracking-tight">Google Earth (.KML)</span>
+          <div className="flex flex-col items-start text-left">
+            <span className="tracking-tight">
+              {isExportingKmz
+                ? t("KMZ Hazırlanıyor...")
+                : hasPhotosInSelection
+                  ? "Google Earth (.KMZ)"
+                  : "Google Earth (.KML)"}
+            </span>
+            {hasPhotosInSelection && !isExportingKmz && (
+              <span className="text-[10px] font-bold text-indigo-100 tracking-wide normal-case">
+                {projectPhotoCount} {t("Fotoğraf Dahil")}
+              </span>
+            )}
+          </div>
         </button>
 
         <button 

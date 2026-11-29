@@ -1,108 +1,137 @@
-// Resilient storage utility with memory fallback for cross-origin iframes and restricted environments.
+import {
+  initAndMigrateKVStore,
+  idbPutKV,
+  idbDeleteKV,
+  idbClearKV,
+  readLegacyLocalStorageEntries,
+} from './idbStorage';
 
-class MemoryStorage {
-  private store: Map<string, string> = new Map();
+// Unified resilient storage backed by IndexedDB (kv_store) with automatic one-time localStorage migration
+// and synchronous in-memory cache for instant React initialization.
 
-  getItem(key: string): string | null {
-    return this.store.get(key) ?? null;
-  }
-
-  setItem(key: string, value: string): void {
-    this.store.set(key, String(value));
-  }
-
-  removeItem(key: string): void {
-    this.store.delete(key);
-  }
-
-  clear(): void {
-    this.store.clear();
-  }
-
-  keys(): IterableIterator<string> {
-    return this.store.keys();
-  }
-}
-
-const memoryFallback = new MemoryStorage();
+const INTERNAL_MIGRATION_KEY = '__idb_migrated_v1__';
+const cache = new Map<string, string>();
+let idbReady = false;
+let hydrationPromise: Promise<void> | null = null;
 
 export const isStorageAvailable = (): boolean => {
-  try {
-    if (typeof window === 'undefined') return false;
-    const testKey = '__storage_probe__';
-    window.localStorage.setItem(testKey, testKey);
-    window.localStorage.removeItem(testKey);
-    return true;
-  } catch {
-    return false;
-  }
+  return idbReady || cache.size > 0 || (typeof window !== 'undefined' && 'localStorage' in window);
+};
+
+export const hydrateSafeStorage = async (): Promise<void> => {
+  if (hydrationPromise) return hydrationPromise;
+
+  hydrationPromise = (async () => {
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('IndexedDB hydration timeout')), 2500)
+      );
+      const idbMap = await Promise.race([initAndMigrateKVStore(), timeoutPromise]);
+      for (const [k, v] of idbMap.entries()) {
+        if (k !== INTERNAL_MIGRATION_KEY) {
+          cache.set(k, v);
+        }
+      }
+      idbReady = true;
+    } catch (err) {
+      console.warn('[safeStorage] IndexedDB unavailable, falling back to localStorage/memory:', err);
+      idbReady = false;
+      const legacy = readLegacyLocalStorageEntries();
+      for (const [k, v] of legacy) {
+        if (!cache.has(k)) {
+          cache.set(k, v);
+        }
+      }
+    }
+  })();
+
+  return hydrationPromise;
 };
 
 export const safeStorage = {
   getItem(key: string): string | null {
-    try {
-      if (typeof window !== 'undefined' && 'localStorage' in window) {
-        const val = window.localStorage.getItem(key);
-        if (val !== null) return val;
-      }
-    } catch (e) {
-      console.warn(`[safeStorage] Access to localStorage is blocked (iframe sandbox). Using fallback for "${key}".`, e);
+    if (cache.has(key)) {
+      return cache.get(key) ?? null;
     }
-    return memoryFallback.getItem(key);
+    if (!idbReady) {
+      try {
+        if (typeof window !== 'undefined' && 'localStorage' in window) {
+          const val = window.localStorage.getItem(key);
+          if (val !== null) {
+            cache.set(key, val);
+            return val;
+          }
+        }
+      } catch {
+        // Ignore restricted localStorage
+      }
+    }
+    return null;
   },
 
   setItem(key: string, value: string): void {
+    const strVal = String(value);
+    cache.set(key, strVal);
+    if (idbReady) {
+      void idbPutKV(key, strVal);
+      return;
+    }
     try {
       if (typeof window !== 'undefined' && 'localStorage' in window) {
-        window.localStorage.setItem(key, value);
-        return;
+        window.localStorage.setItem(key, strVal);
       }
     } catch (e) {
-      console.warn(`[safeStorage] Set to localStorage is blocked (iframe sandbox). Using fallback for "${key}".`, e);
+      console.warn(`[safeStorage] Fallback localStorage write failed for "${key}":`, e);
     }
-    memoryFallback.setItem(key, value);
   },
 
   removeItem(key: string): void {
+    cache.delete(key);
+    if (idbReady) {
+      void idbDeleteKV(key);
+      return;
+    }
     try {
       if (typeof window !== 'undefined' && 'localStorage' in window) {
         window.localStorage.removeItem(key);
-        return;
       }
     } catch (e) {
-      console.warn(`[safeStorage] Remove from localStorage is blocked (iframe sandbox).`, e);
+      console.warn(`[safeStorage] Fallback localStorage remove failed for "${key}":`, e);
     }
-    memoryFallback.removeItem(key);
   },
 
   clear(): void {
+    cache.clear();
+    if (idbReady) {
+      void idbClearKV();
+      return;
+    }
     try {
       if (typeof window !== 'undefined' && 'localStorage' in window) {
         window.localStorage.clear();
       }
     } catch (e) {
-      console.warn(`[safeStorage] Clear localStorage is blocked (iframe sandbox).`, e);
+      console.warn('[safeStorage] Fallback localStorage clear failed:', e);
     }
-    memoryFallback.clear();
   },
 
   getAllKeys(): string[] {
-    const keys = new Set<string>();
-    try {
-      if (typeof window !== 'undefined' && 'localStorage' in window) {
-        for (let i = 0; i < window.localStorage.length; i++) {
-          const k = window.localStorage.key(i);
-          if (k) keys.add(k);
+    const keys = new Set<string>(cache.keys());
+    if (!idbReady) {
+      try {
+        if (typeof window !== 'undefined' && 'localStorage' in window) {
+          for (let i = 0; i < window.localStorage.length; i++) {
+            const k = window.localStorage.key(i);
+            if (k && k !== INTERNAL_MIGRATION_KEY) keys.add(k);
+          }
         }
+      } catch {
+        // Ignore
       }
-    } catch (e) {
-      console.warn(`[safeStorage] Access to localStorage keys is blocked.`, e);
     }
-    for (const k of memoryFallback.keys()) {
-      keys.add(k);
-    }
+    keys.delete(INTERNAL_MIGRATION_KEY);
     return Array.from(keys);
-  }
+  },
 };
 
 export default safeStorage;

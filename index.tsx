@@ -5,6 +5,7 @@ import 'leaflet/dist/leaflet.css';
 import App from './App';
 import { LanguageProvider } from './utils/LanguageContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { hydrateSafeStorage } from './utils/safeStorage';
 
 // Global protection: In cross-origin iframes (like AI Studio preview), accessing window.localStorage
 // can throw DOMException / SecurityError when third-party cookies or storage partitioning are restricted.
@@ -58,15 +59,20 @@ if ('serviceWorker' in navigator && (window.location.hostname.includes('run.app'
   }).catch(() => {});
 }
 
-const container = document.getElementById('root');
-if (container) {
-  const root = createRoot(container);
-  root.render(
-    <ErrorBoundary>
-      <LanguageProvider>
-        <App />
-      </LanguageProvider>
-    </ErrorBoundary>
-  );
-}
+const renderApp = async () => {
+  await hydrateSafeStorage();
+  const container = document.getElementById('root');
+  if (container) {
+    const root = createRoot(container);
+    root.render(
+      <ErrorBoundary>
+        <LanguageProvider>
+          <App />
+        </LanguageProvider>
+      </ErrorBoundary>
+    );
+  }
+};
+
+void renderApp();
 

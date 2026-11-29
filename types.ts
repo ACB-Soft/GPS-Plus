@@ -113,3 +113,14 @@ export interface AppSettings {
   gnssOnlyMode: boolean;
   showOnboarding: boolean;
 }
+
+export interface PointPhotoRecord {
+  pointId: string;
+  blob: Blob;
+  mimeType: string;
+  width: number;
+  height: number;
+  size: number;
+  updatedAt: number;
+}
+

@@ -932,7 +932,25 @@ export const trToEnMap: Record<string, string> = {
   "Konum bilgisi alınamadı. Açık alanda tekrar deneyin.": "Unable to get location. Please retry outdoors.",
   "İl listesi yüklenemedi.": "Failed to load provinces.",
   "İlçe listesi yüklenemedi.": "Failed to load districts.",
-  "Mahalle listesi yüklenemedi.": "Failed to load neighborhoods."
+  "Mahalle listesi yüklenemedi.": "Failed to load neighborhoods.",
+  "Fotoğraf Ekle": "Add Photo",
+  "Fotoğraf İşleniyor...": "Processing Photo...",
+  "İşleniyor...": "Processing...",
+  "Yükleniyor...": "Loading...",
+  "Tam Ekran Görüntüle": "View Full Screen",
+  "Büyüt": "Expand",
+  "Değiştir": "Replace",
+  "Fotoğrafı Sil": "Delete Photo",
+  "Fotoğraflı Nokta": "Point with Photo",
+  "Fotoğraf işlenirken bir hata oluştu.": "An error occurred while processing the photo.",
+  "Fotoğraf silinirken bir hata oluştu.": "An error occurred while deleting the photo.",
+  "Lütfen geçerli bir fotoğraf dosyası seçin.": "Please select a valid image file.",
+  "Görsel dosyası çözümlenemedi.": "Could not decode image file.",
+  "Fotoğraf boyutları okunamadı.": "Could not read image dimensions.",
+  "Tarayıcı görsel işleme motorunu başlatamadı.": "Browser failed to initialize image processor.",
+  "Fotoğraf JPEG formatına dönüştürülemedi.": "Could not convert image to JPEG format.",
+  "KMZ Hazırlanıyor...": "Preparing KMZ...",
+  "Fotoğraf Dahil": "Photos Included"
 };
 
 /**

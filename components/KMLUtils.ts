@@ -1,7 +1,9 @@
+import JSZip from 'jszip';
 import { SavedLocation } from '../types';
 import { BRAND_NAME, FULL_BRAND } from '../version';
 import { convertCoordinate } from '../utils/CoordinateUtils';
 import { getGeoidInfo } from './GeoidUtils';
+import { getPointPhotosByIds } from '../utils/idbStorage';
 
 /**
  * Generates circle coordinates in KML format (lng,lat,alt)
@@ -46,7 +48,11 @@ export const createCircleKmlCoordinates = (
   return coords.join(' ');
 };
 
-export const generateKML = (locations: SavedLocation[], projectName: string): string => {
+export const generateKML = (
+  locations: SavedLocation[],
+  projectName: string,
+  photoPathByPointId?: Map<string, string>
+): string => {
   const dateStr = new Date().toLocaleDateString('tr-TR').replace(/\./g, '-');
   const folderName = `${projectName}_${dateStr}`;
 
@@ -74,12 +80,16 @@ export const generateKML = (locations: SavedLocation[], projectName: string): st
     const hElipsoidVal = ellipsoidalH !== null ? ellipsoidalH.toFixed(3) : "0.000";
     const hassasVal = radius.toFixed(2);
     const koorSisVal = loc.coordinateSystem || 'WGS84';
+    const photoRelPath = photoPathByPointId?.get(loc.id);
+    const photoHtml = photoRelPath
+      ? `<div style="margin-top:10px;"><img src="${photoRelPath}" style="width:100%;max-width:100%;height:auto;display:block;border-radius:6px;" alt="${escapeXml(nameVal)}" /></div>`
+      : '';
 
     return `
     <Placemark>
       <name>${safeName}</name>
       <styleUrl>#pointStyle</styleUrl>
-      <description><![CDATA[<b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/><b>Y_Saga:</b> ${ySagaVal}<br/><b>X_Yukari:</b> ${xYukariVal}<br/><b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}]]></description>
+      <description><![CDATA[<b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/><b>Y_Saga:</b> ${ySagaVal}<br/><b>X_Yukari:</b> ${xYukariVal}<br/><b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}${photoHtml}]]></description>
       <ExtendedData>
         <Data name="Nokta_Adi"><value>${escapeXml(nameVal)}</value></Data>
         <Data name="Y_Saga"><value>${ySagaVal}</value></Data>
@@ -184,42 +194,81 @@ const escapeXml = (unsafe: string) => {
   });
 };
 
-export const downloadKML = (locations: SavedLocation[]) => {
-  if (locations.length === 0) {
-    alert("Kayıt bulunamadı.");
-    return;
-  }
-  
-  const projectName = locations[0].folderName || "Proje";
-  const kmlContent = generateKML(locations, projectName);
-  const blob = new Blob([kmlContent], { type: 'application/vnd.google-earth.kml+xml' });
+const sanitizeZipFilePart = (raw: string): string => {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40) || 'point';
+};
+
+const triggerBlobDownload = (blob: Blob, fileName: string) => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('tr-TR').replace(/\./g, '-');
-  const timeStr = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }).replace(/:/g, '-');
-  
   link.href = url;
-  link.download = `GPS_${projectName}_${dateStr}_${timeStr}.kml`;
+  link.download = fileName;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const buildGoogleEarthPayload = async (locations: SavedLocation[]): Promise<{ blob: Blob; fileName: string; mimeType: string }> => {
+  const projectName = locations[0].folderName || "Proje";
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('tr-TR').replace(/\./g, '-');
+  const timeStr = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }).replace(/:/g, '-');
+
+  const photosMap = await getPointPhotosByIds(locations.map(l => l.id));
+
+  if (photosMap.size > 0) {
+    const zip = new JSZip();
+    const photoPathByPointId = new Map<string, string>();
+    let photoIdx = 0;
+
+    for (const loc of locations) {
+      const record = photosMap.get(loc.id);
+      if (record && record.blob) {
+        photoIdx += 1;
+        const relPath = `files/pt_${photoIdx}_${sanitizeZipFilePart(loc.id)}.jpg`;
+        const buffer = await record.blob.arrayBuffer();
+        zip.file(relPath, buffer);
+        photoPathByPointId.set(loc.id, relPath);
+      }
+    }
+
+    const kmlContent = generateKML(locations, projectName, photoPathByPointId);
+    zip.file('doc.kml', kmlContent);
+
+    const mimeType = 'application/vnd.google-earth.kmz';
+    const kmzBlob = await zip.generateAsync({
+      type: 'blob',
+      compression: 'STORE',
+      mimeType,
+    });
+
+    return {
+      blob: kmzBlob,
+      fileName: `GPS_${projectName}_${dateStr}_${timeStr}.kmz`,
+      mimeType,
+    };
+  }
+
+  const kmlContent = generateKML(locations, projectName);
+  const mimeType = 'application/vnd.google-earth.kml+xml';
+  return {
+    blob: new Blob([kmlContent], { type: mimeType }),
+    fileName: `GPS_${projectName}_${dateStr}_${timeStr}.kml`,
+    mimeType,
+  };
+};
+
+export const downloadKML = async (locations: SavedLocation[]) => {
+  if (locations.length === 0) return;
+  const { blob, fileName } = await buildGoogleEarthPayload(locations);
+  triggerBlobDownload(blob, fileName);
 };
 
 export const shareKML = async (locations: SavedLocation[]) => {
   if (locations.length === 0) return;
-  
-  const projectName = locations[0].folderName || "Proje";
-  const kmlContent = generateKML(locations, projectName);
-  
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('tr-TR').replace(/\./g, '-');
-  const timeStr = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }).replace(/:/g, '-');
-  const fileName = `GPS_${projectName}_${dateStr}_${timeStr}.kml`;
-  
-  const file = new File([kmlContent], fileName, { type: 'application/vnd.google-earth.kml+xml' });
+  const { blob, fileName, mimeType } = await buildGoogleEarthPayload(locations);
+  const file = new File([blob], fileName, { type: mimeType });
 
   if (navigator.share) {
     try {
@@ -230,9 +279,9 @@ export const shareKML = async (locations: SavedLocation[]) => {
       });
     } catch (err) {
       console.error("Sharing failed", err);
-      downloadKML(locations); // Fallback to download
+      triggerBlobDownload(blob, fileName);
     }
   } else {
-    downloadKML(locations);
+    triggerBlobDownload(blob, fileName);
   }
 };

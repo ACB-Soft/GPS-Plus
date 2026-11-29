@@ -6,6 +6,8 @@ import { useOrthometricHeight } from '../hooks/useGeoid';
 import { calculateMaxDistance } from '../utils/MathUtils';
 import { useLanguage } from '../utils/LanguageContext';
 import safeStorage from '../utils/safeStorage';
+import PointPhotoControl from './PointPhotoControl';
+import { usePhotoPointIds } from '../hooks/usePointPhotos';
 
 interface Props {
   locations: SavedLocation[];
@@ -29,7 +31,8 @@ const SavedLocationItem: React.FC<{
   onDelete: (id: string) => void; 
   onRenamePoint: (id: string, newName: string) => void;
   onViewOnMap: (l: SavedLocation) => void;
-}> = ({ l, settings, expanded, togglePoint, deletingPoint, setDeletingPoint, onDelete, onRenamePoint, onViewOnMap }) => {
+  hasPhoto: boolean;
+}> = ({ l, settings, expanded, togglePoint, deletingPoint, setDeletingPoint, onDelete, onRenamePoint, onViewOnMap, hasPhoto }) => {
   const { t, language } = useLanguage();
   const isDeveloperMode = safeStorage.getItem('developer_mode_enabled') === 'true';
   const geoidInfo = useOrthometricHeight(l.altitude, l.lat, l.lng, l.deviceOS);
@@ -155,7 +158,15 @@ const SavedLocationItem: React.FC<{
           </div>
         ) : (
           <div onClick={() => togglePoint(l.id)} className="min-w-0 flex-1 cursor-pointer select-none">
-            <h5 className="text-[15px] font-black text-slate-900 truncate">{l.name}</h5>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h5 className="text-[15px] font-black text-slate-900 truncate">{l.name}</h5>
+              {hasPhoto && (
+                <i
+                  className="fas fa-camera text-[11px] text-blue-600 shrink-0"
+                  title={t("Fotoğraflı Nokta")}
+                ></i>
+              )}
+            </div>
             <p className="text-[11px] text-slate-400 font-bold uppercase tracking-tight mt-0.5">
               {expanded ? t('Detayları Gizle') : t('Koordinatları Gör')}
             </p>
@@ -243,10 +254,11 @@ const SavedLocationItem: React.FC<{
             </div>
           </div>
 
-          <div className="mt-2 pt-2 border-t border-slate-50 flex flex-col gap-1">
+          <div className="mt-2.5 pt-2.5 border-t border-slate-200/70 flex flex-col gap-2">
+            <PointPhotoControl pointId={l.id} pointName={l.name} enabled={expanded} />
             <button 
               onClick={() => onViewOnMap(l)}
-              className="w-full py-2 bg-blue-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-blue-600/20"
+              className="w-full min-h-[44px] py-2 bg-blue-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-blue-600/20"
             >
               <i className="fas fa-map-location-dot"></i>
               {t("Harita Üzerinde Gör")}
@@ -286,6 +298,7 @@ const SavedLocationsList: React.FC<Props> = ({
   onReorderFolders 
 }) => {
   const { t } = useLanguage();
+  const photoPointIds = usePhotoPointIds();
   const [expanded, setExpanded] = useState<string[]>([]);
   const [expandedPoints, setExpandedPoints] = useState<string[]>([]);
   const [deletingFolder, setDeletingFolder] = useState<string | null>(null);
@@ -572,6 +585,7 @@ const SavedLocationsList: React.FC<Props> = ({
                       onDelete={onDelete} 
                       onRenamePoint={onRenamePoint}
                       onViewOnMap={onViewOnMap}
+                      hasPhoto={photoPointIds.has(l.id)}
                     />
                   ))}
                 </div>
