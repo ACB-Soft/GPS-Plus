@@ -225,11 +225,10 @@ const ResultCard: React.FC<Props> = ({ location, settings, initialShowMap = fals
           })()}
         </div>
         
-        <div className="mt-2 pt-2 border-t border-slate-100 flex flex-col gap-2">
-          <PointPhotoControl pointId={location.id} pointName={location.name} />
+        <div className="mt-2 pt-2 border-t border-slate-100 flex flex-col gap-1.5">
           <button 
             onClick={() => setShowMap(true)}
-            className="w-full min-h-[44px] py-2 bg-blue-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-blue-600/20 cursor-pointer"
+            className="w-full py-2 bg-blue-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-blue-600/20 cursor-pointer"
           >
             <i className="fas fa-map-location-dot"></i>
             {t("Harita Üzerinde Gör")}
@@ -239,15 +238,16 @@ const ResultCard: React.FC<Props> = ({ location, settings, initialShowMap = fals
               const url = `https://www.google.com/maps/dir/?api=1&destination=${location.lat},${location.lng}`;
               window.open(url, '_blank');
             }}
-            className="w-full min-h-[44px] py-2 bg-emerald-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-emerald-600/20 cursor-pointer"
+            className="w-full py-2 bg-emerald-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-emerald-600/20 cursor-pointer"
           >
             <i className="fas fa-route"></i>
             {t("Navigasyona Gönder")}
           </button>
+          <PointPhotoControl pointId={location.id} pointName={location.name} />
           {isDeveloperMode && (
             <button 
               onClick={() => import('./ExcelUtils').then(m => m.downloadTechnicalReport(location, settings, language))}
-              className="w-full min-h-[44px] py-2 bg-slate-600 hover:bg-slate-700 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-slate-600/20 cursor-pointer"
+              className="w-full py-2 bg-slate-600 hover:bg-slate-700 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-slate-600/20 cursor-pointer"
             >
               <i className="fas fa-file-excel"></i>
               {t("Ölçüm Raporu")}

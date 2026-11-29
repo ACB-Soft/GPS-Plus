@@ -254,11 +254,10 @@ const SavedLocationItem: React.FC<{
             </div>
           </div>
 
-          <div className="mt-2.5 pt-2.5 border-t border-slate-200/70 flex flex-col gap-2">
-            <PointPhotoControl pointId={l.id} pointName={l.name} enabled={expanded} />
+          <div className="mt-2 pt-2 border-t border-slate-50 flex flex-col gap-1">
             <button 
               onClick={() => onViewOnMap(l)}
-              className="w-full min-h-[44px] py-2 bg-blue-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-blue-600/20"
+              className="w-full py-2 bg-blue-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-blue-600/20"
             >
               <i className="fas fa-map-location-dot"></i>
               {t("Harita Üzerinde Gör")}
@@ -270,6 +269,7 @@ const SavedLocationItem: React.FC<{
               <i className="fas fa-route"></i>
               {t("Navigasyona Gönder")}
             </button>
+            <PointPhotoControl pointId={l.id} pointName={l.name} enabled={expanded} initialHasPhoto={hasPhoto} />
             {isDeveloperMode && (
               <button 
                 onClick={() => import('./ExcelUtils').then(m => m.downloadTechnicalReport(l, settings, language))}

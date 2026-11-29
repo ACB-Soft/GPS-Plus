@@ -950,7 +950,12 @@ export const trToEnMap: Record<string, string> = {
   "Tarayıcı görsel işleme motorunu başlatamadı.": "Browser failed to initialize image processor.",
   "Fotoğraf JPEG formatına dönüştürülemedi.": "Could not convert image to JPEG format.",
   "KMZ Hazırlanıyor...": "Preparing KMZ...",
-  "Fotoğraf Dahil": "Photos Included"
+  "Fotoğraf Dahil": "Photos Included",
+  "Fotoğrafı Gör": "View Photo",
+  "Fotoğraf Kaynağı Seçin": "Select Photo Source",
+  "Kameradan Çek": "Take Photo",
+  "Galeriden Seç": "Choose from Gallery",
+  "Bu fotoğrafı silmek istediğinize emin misiniz?": "Are you sure you want to delete this photo?"
 };
 
 /**
