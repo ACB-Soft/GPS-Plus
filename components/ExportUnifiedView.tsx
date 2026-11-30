@@ -4,6 +4,7 @@ import { downloadKML } from './KMLUtils';
 import { downloadExcel } from './ExcelUtils';
 import { downloadTXT } from './TxtUtils';
 import { downloadSHP } from './ShpUtils';
+import { downloadProjectPhotosZip } from './PhotoZipUtils';
 import { useLanguage } from '../utils/LanguageContext';
 import safeStorage from '../utils/safeStorage';
 import { usePhotoPointIds } from '../hooks/usePointPhotos';
@@ -18,6 +19,8 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
   const { t, language } = useLanguage();
   const photoPointIds = usePhotoPointIds();
   const [isExportingKmz, setIsExportingKmz] = useState(false);
+  const [isExportingPhotos, setIsExportingPhotos] = useState(false);
+  const [photoExportError, setPhotoExportError] = useState<string | null>(null);
   const isDeveloperMode = safeStorage.getItem('developer_mode_enabled') === 'true';
   const uniqueFolders: string[] = Array.from(new Set(locations.map(l => l.folderName)));
   const [selectedFolder, setSelectedFolder] = useState<string>(uniqueFolders.length > 0 ? uniqueFolders[0] : '');
@@ -27,6 +30,7 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
   
   // Reset selected point when folder changes
   React.useEffect(() => {
+    setPhotoExportError(null);
     const points = locations.filter(l => l.folderName === selectedFolder);
     if (points.length > 0) {
       setSelectedPointId(points[0].id);
@@ -46,6 +50,19 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
       await downloadKML(getFiltered());
     } finally {
       setIsExportingKmz(false);
+    }
+  };
+
+  const handlePhotosZipExport = async () => {
+    if (!hasSelection || !hasPhotosInSelection || isExportingPhotos) return;
+    setPhotoExportError(null);
+    setIsExportingPhotos(true);
+    try {
+      await downloadProjectPhotosZip(getFiltered());
+    } catch (err: any) {
+      setPhotoExportError(err?.message || 'Fotoğraflar ZIP olarak indirilirken bir hata oluştu.');
+    } finally {
+      setIsExportingPhotos(false);
     }
   };
 
@@ -97,7 +114,7 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
                   : "Google Earth (.KML)"}
             </span>
             {hasPhotosInSelection && !isExportingKmz && (
-              <span className="text-[10px] font-bold text-indigo-100 tracking-wide normal-case">
+              <span className="text-[10px] font-bold text-indigo-100 tracking-wide normal-case tabular-nums">
                 {projectPhotoCount} {t("Fotoğraf Dahil")}
               </span>
             )}
@@ -142,6 +159,44 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
           </div>
           <span className="tracking-tight">SHAPE FILE (.SHP)</span>
         </button>
+
+        <button 
+          onClick={handlePhotosZipExport} 
+          disabled={!hasSelection || !hasPhotosInSelection || isExportingPhotos} 
+          className={`w-full py-2.5 md:py-3.5 px-6 text-white rounded-xl md:rounded-2xl font-black text-sm md:text-base uppercase flex items-center gap-5 transition-all duration-300 ${
+            hasSelection && hasPhotosInSelection && !isExportingPhotos
+              ? 'bg-orange-700 hover:bg-orange-800 shadow-md shadow-orange-950/15 active:scale-[0.98] cursor-pointer'
+              : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
+          }`}
+        >
+          <div className="w-8 h-8 md:w-10 md:h-10 rounded-xl bg-white/15 flex items-center justify-center backdrop-blur-md border border-white/25 shrink-0">
+            <i className={`fas ${isExportingPhotos ? 'fa-spinner fa-spin' : 'fa-file-zipper'} text-xl`}></i>
+          </div>
+          <div className="flex flex-col items-start text-left">
+            <span className="tracking-tight">
+              {isExportingPhotos ? t("ZIP Hazırlanıyor...") : t("Fotoğraf Aktar (.ZIP)")}
+            </span>
+            {hasSelection && !isExportingPhotos && (
+              <span className={`text-[10px] font-bold tracking-wide normal-case tabular-nums ${hasPhotosInSelection ? 'text-orange-100' : 'text-slate-600'}`}>
+                {hasPhotosInSelection ? `${projectPhotoCount} ${t("Fotoğraf")}` : t("Bu projede fotoğraf yok")}
+              </span>
+            )}
+          </div>
+        </button>
+
+        {photoExportError && (
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-center justify-between gap-2 text-rose-700">
+            <span className="text-xs font-bold leading-snug">{t(photoExportError)}</span>
+            <button
+              type="button"
+              onClick={() => setPhotoExportError(null)}
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center text-rose-500 hover:text-rose-700 rounded-lg cursor-pointer"
+              aria-label={t("Kapat")}
+            >
+              <i className="fas fa-times text-xs"></i>
+            </button>
+          </div>
+        )}
 
         {isDeveloperMode && (
           <div className="pt-6 mt-4 border-t border-slate-100 flex flex-col gap-4">

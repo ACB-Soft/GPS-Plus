@@ -955,7 +955,13 @@ export const trToEnMap: Record<string, string> = {
   "Fotoğraf Kaynağı Seçin": "Select Photo Source",
   "Kameradan Çek": "Take Photo",
   "Galeriden Seç": "Choose from Gallery",
-  "Bu fotoğrafı silmek istediğinize emin misiniz?": "Are you sure you want to delete this photo?"
+  "Bu fotoğrafı silmek istediğinize emin misiniz?": "Are you sure you want to delete this photo?",
+  "Fotoğraf Aktar (.ZIP)": "Export Photos (.ZIP)",
+  "ZIP Hazırlanıyor...": "Preparing ZIP...",
+  "Fotoğraf": "Photos",
+  "Bu projede fotoğraf yok": "No photos in this project",
+  "Seçili projede dışa aktarılacak fotoğraf bulunamadı.": "No photos found to export in the selected project.",
+  "Fotoğraflar ZIP olarak indirilirken bir hata oluştu.": "An error occurred while downloading photos as ZIP."
 };
 
 /**

@@ -82,14 +82,15 @@ export const generateKML = (
     const koorSisVal = loc.coordinateSystem || 'WGS84';
     const photoRelPath = photoPathByPointId?.get(loc.id);
     const photoHtml = photoRelPath
-      ? `<div style="margin-top:10px;"><img src="${photoRelPath}" style="width:100%;max-width:100%;height:auto;display:block;border-radius:6px;" alt="${escapeXml(nameVal)}" /></div>`
+      ? `<div style="margin-top:12px;"><img src="${photoRelPath}" width="600" style="width:100%;max-width:100%;height:auto;display:block;border-radius:6px;" alt="${escapeXml(nameVal)}" /></div>`
       : '';
+    const balloonBody = `<div style="width:${photoRelPath ? '600px' : 'auto'};max-width:100%;font-family:sans-serif;font-size:13px;line-height:1.45;"><b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/><b>Y_Saga:</b> ${ySagaVal}<br/><b>X_Yukari:</b> ${xYukariVal}<br/><b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}${photoHtml}</div>`;
 
     return `
     <Placemark>
       <name>${safeName}</name>
       <styleUrl>#pointStyle</styleUrl>
-      <description><![CDATA[<b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/><b>Y_Saga:</b> ${ySagaVal}<br/><b>X_Yukari:</b> ${xYukariVal}<br/><b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}${photoHtml}]]></description>
+      <description><![CDATA[${balloonBody}]]></description>
       <ExtendedData>
         <Data name="Nokta_Adi"><value>${escapeXml(nameVal)}</value></Data>
         <Data name="Y_Saga"><value>${ySagaVal}</value></Data>
