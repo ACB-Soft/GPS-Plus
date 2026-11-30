@@ -72,8 +72,8 @@ export const generateKML = (
     const radius = loc.accuracy || loc.accuracyLimit || 0;
 
     const nameVal = loc.name;
-    const ySagaVal = isWGS84 ? "0.000" : x.toFixed(3);
-    const xYukariVal = isWGS84 ? "0.000" : y.toFixed(3);
+    const ySagaVal = x.toFixed(3);
+    const xYukariVal = y.toFixed(3);
     const enlemVal = loc.lat.toFixed(7);
     const boylamVal = loc.lng.toFixed(7);
     const hOrtometrikVal = orthometricH !== null ? orthometricH.toFixed(3) : "0.000";
@@ -84,7 +84,13 @@ export const generateKML = (
     const photoHtml = photoRelPath
       ? `<div style="margin-top:12px;"><img src="${photoRelPath}" width="600" style="width:100%;max-width:100%;height:auto;display:block;border-radius:6px;" alt="${escapeXml(nameVal)}" /></div>`
       : '';
-    const balloonBody = `<div style="width:${photoRelPath ? '600px' : 'auto'};max-width:100%;font-family:sans-serif;font-size:13px;line-height:1.45;"><b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/><b>Y_Saga:</b> ${ySagaVal}<br/><b>X_Yukari:</b> ${xYukariVal}<br/><b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}${photoHtml}</div>`;
+    const projectedBalloonFields = isWGS84
+      ? ''
+      : `<b>Y_Saga:</b> ${ySagaVal}<br/><b>X_Yukari:</b> ${xYukariVal}<br/>`;
+    const projectedExtendedData = isWGS84
+      ? ''
+      : `\n        <Data name="Y_Saga"><value>${ySagaVal}</value></Data>\n        <Data name="X_Yukari"><value>${xYukariVal}</value></Data>`;
+    const balloonBody = `<div style="width:${photoRelPath ? '600px' : 'auto'};max-width:100%;font-family:sans-serif;font-size:13px;line-height:1.45;"><b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/>${projectedBalloonFields}<b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}${photoHtml}</div>`;
 
     return `
     <Placemark>
@@ -92,9 +98,7 @@ export const generateKML = (
       <styleUrl>#pointStyle</styleUrl>
       <description><![CDATA[${balloonBody}]]></description>
       <ExtendedData>
-        <Data name="Nokta_Adi"><value>${escapeXml(nameVal)}</value></Data>
-        <Data name="Y_Saga"><value>${ySagaVal}</value></Data>
-        <Data name="X_Yukari"><value>${xYukariVal}</value></Data>
+        <Data name="Nokta_Adi"><value>${escapeXml(nameVal)}</value></Data>${projectedExtendedData}
         <Data name="Enlem"><value>${enlemVal}</value></Data>
         <Data name="Boylam"><value>${boylamVal}</value></Data>
         <Data name="H-Ortometrik"><value>${hOrtometrikVal}</value></Data>
