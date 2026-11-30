@@ -6,6 +6,7 @@ import { FULL_BRAND } from '../version';
 import { getCorrectedHeight, getEllipsoidalHeight } from './GeoidUtils';
 import { geoidService } from '../services/GeoidService';
 import safeStorage from '../utils/safeStorage';
+import { buildExportFileName } from '../utils/exportFileName';
 
 const getMethodName = (m: CalculationMethod) => {
   switch(m) {
@@ -129,10 +130,7 @@ export const downloadExcel = (locations: SavedLocation[], settings?: AppSettings
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, "Saha Verileri");
 
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('tr-TR').replace(/\./g, '-');
-  const timeStr = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }).replace(/:/g, '-');
-  const fileName = `GPS_${projectName}_${dateStr}_${timeStr}.xlsx`;
+  const fileName = buildExportFileName('XLSX', projectName, 'xlsx');
   XLSX.writeFile(workbook, fileName);
 };
 

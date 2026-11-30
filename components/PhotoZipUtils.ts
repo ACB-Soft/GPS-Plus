@@ -1,18 +1,9 @@
 import JSZip from 'jszip';
 import { SavedLocation } from '../types';
 import { getPointPhotosByIds } from '../utils/idbStorage';
+import { buildExportFileName, sanitizeFileNameBase } from '../utils/exportFileName';
 
-const INVALID_FILENAME_CHARS_RE = /[<>:"/\\|?*\x00-\x1f]/g;
-
-export const sanitizeFileNameBase = (rawName: string, fallback: string = 'Nokta'): string => {
-  const cleaned = (rawName || '')
-    .replace(INVALID_FILENAME_CHARS_RE, '_')
-    .replace(/\s+/g, ' ')
-    .replace(/[. ]+$/g, '')
-    .trim();
-
-  return cleaned.slice(0, 100) || fallback;
-};
+export { sanitizeFileNameBase };
 
 const triggerBlobDownload = (blob: Blob, fileName: string) => {
   const url = URL.createObjectURL(blob);
@@ -62,12 +53,7 @@ export const downloadProjectPhotosZip = async (locations: SavedLocation[]): Prom
     throw new Error('Seçili projede dışa aktarılacak fotoğraf bulunamadı.');
   }
 
-  const projectName = sanitizeFileNameBase(locations[0].folderName || 'Proje', 'Proje');
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('tr-TR').replace(/\./g, '-');
-  const timeStr = now
-    .toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
-    .replace(/:/g, '-');
+  const projectName = locations[0].folderName || 'Proje';
 
   const zipBlob = await zip.generateAsync({
     type: 'blob',
@@ -75,6 +61,6 @@ export const downloadProjectPhotosZip = async (locations: SavedLocation[]): Prom
     mimeType: 'application/zip',
   });
 
-  triggerBlobDownload(zipBlob, `Fotograflar_${projectName}_${dateStr}_${timeStr}.zip`);
+  triggerBlobDownload(zipBlob, buildExportFileName('JPG', projectName, 'zip'));
   return exportedCount;
 };

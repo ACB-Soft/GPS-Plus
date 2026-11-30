@@ -2,6 +2,7 @@ import { SavedLocation, AppSettings } from '../types';
 import { convertCoordinate } from '../utils/CoordinateUtils';
 import { FULL_BRAND } from '../version';
 import { getGeoidInfo } from './GeoidUtils';
+import { buildExportFileName } from '../utils/exportFileName';
 
 export const downloadTXT = (locations: SavedLocation[], settings: AppSettings) => {
   if (locations.length === 0) {
@@ -70,12 +71,8 @@ export const downloadTXT = (locations: SavedLocation[], settings: AppSettings) =
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('tr-TR').replace(/\./g, '-');
-  const timeStr = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }).replace(/:/g, '-');
-  
   link.href = url;
-  link.download = `GPS_${projectName}_${dateStr}_${timeStr}.txt`;
+  link.download = buildExportFileName('TXT', projectName, 'txt');
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

@@ -2,6 +2,7 @@ import { SavedLocation, AppSettings } from '../types';
 import { convertCoordinate, getPrjWKT } from '../utils/CoordinateUtils';
 import { getGeoidInfo } from './GeoidUtils';
 import shpwrite from '@mapbox/shp-write';
+import { buildExportFileName, sanitizeFileNameBase } from '../utils/exportFileName';
 
 /**
  * Generates circle polygon coordinates as [lng, lat] array in WGS84
@@ -153,7 +154,7 @@ export const downloadSHP = (locations: SavedLocation[], settings: AppSettings, l
   };
 
   const options = {
-    folder: projectName,
+    folder: sanitizeFileNameBase(projectName, 'Proje'),
     types: {
       point: language === 'EN' ? 'Points' : 'Noktalar',
       polygon: language === 'EN' ? 'Hassasiyet_Cemberleri' : 'Hassasiyet_Cemberleri',
@@ -174,7 +175,7 @@ export const downloadSHP = (locations: SavedLocation[], settings: AppSettings, l
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${projectName}.zip`;
+      link.download = buildExportFileName('SHP', projectName, 'zip');
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);

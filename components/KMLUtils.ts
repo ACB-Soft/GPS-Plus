@@ -4,6 +4,7 @@ import { BRAND_NAME, FULL_BRAND } from '../version';
 import { convertCoordinate } from '../utils/CoordinateUtils';
 import { getGeoidInfo } from './GeoidUtils';
 import { getPointPhotosByIds } from '../utils/idbStorage';
+import { buildExportFileName } from '../utils/exportFileName';
 
 /**
  * Generates circle coordinates in KML format (lng,lat,alt)
@@ -217,8 +218,6 @@ const triggerBlobDownload = (blob: Blob, fileName: string) => {
 const buildGoogleEarthPayload = async (locations: SavedLocation[]): Promise<{ blob: Blob; fileName: string; mimeType: string }> => {
   const projectName = locations[0].folderName || "Proje";
   const now = new Date();
-  const dateStr = now.toLocaleDateString('tr-TR').replace(/\./g, '-');
-  const timeStr = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }).replace(/:/g, '-');
 
   const photosMap = await getPointPhotosByIds(locations.map(l => l.id));
 
@@ -250,7 +249,7 @@ const buildGoogleEarthPayload = async (locations: SavedLocation[]): Promise<{ bl
 
     return {
       blob: kmzBlob,
-      fileName: `GPS_${projectName}_${dateStr}_${timeStr}.kmz`,
+      fileName: buildExportFileName('KMZ', projectName, 'kmz', now),
       mimeType,
     };
   }
@@ -259,7 +258,7 @@ const buildGoogleEarthPayload = async (locations: SavedLocation[]): Promise<{ bl
   const mimeType = 'application/vnd.google-earth.kml+xml';
   return {
     blob: new Blob([kmlContent], { type: mimeType }),
-    fileName: `GPS_${projectName}_${dateStr}_${timeStr}.kml`,
+    fileName: buildExportFileName('KML', projectName, 'kml', now),
     mimeType,
   };
 };
