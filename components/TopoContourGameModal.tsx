@@ -37,8 +37,8 @@ interface Props {
 }
 
 const DEFAULT_LOGICAL_W = 420;
-const LOGICAL_H = 340;
-const BASE_GROUND_Y = 266;
+const LOGICAL_H = 420;
+const BASE_GROUND_Y = 334;
 const POLE_X = 64;
 const POLE_HEIGHT = 42;
 const POLE_HALF_W = 4.5;
@@ -110,7 +110,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [distance, setDistance] = useState(0);
-  const [elevation, setElevation] = useState(0);
   const [highScore, setHighScore] = useState<number>(() => {
     const raw = parseInt(safeStorage.getItem(HIGH_SCORE_KEY) || '0', 10);
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
@@ -136,7 +135,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     jumpBufferTimer: 0,
     distancePx: 0,
     score: 0,
-    elevationM: 0,
     lastMilestone: 0,
     speed: 172,
     runPhase: 0,
@@ -367,7 +365,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     sim.jumpBufferTimer = 0;
     sim.distancePx = 0;
     sim.score = 0;
-    sim.elevationM = 0;
     sim.lastMilestone = 0;
     sim.speed = 172;
     sim.runPhase = 0;
@@ -389,7 +386,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     spawnNextFeature(tail.x + tail.width);
 
     setDistance(0);
-    setElevation(0);
     setIsNewRecord(false);
     setCrashReason('obstacle');
     gameStateRef.current = 'PLAYING';
@@ -438,7 +434,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     gameStateRef.current = 'TITLE_MENU';
     setGameState('TITLE_MENU');
     setDistance(0);
-    setElevation(0);
     setIsNewRecord(false);
     setCrashReason('obstacle');
     simRef.current.distancePx = 0;
@@ -1094,10 +1089,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           }
         });
 
-        // Horizontal distance score & true terrain elevation
+        // Horizontal distance score
         const nextScore = Math.floor(sim.distancePx / PX_PER_METER);
         const poleBaseGroundY = getTerrainBaseY(sim.distancePx + POLE_X);
-        const nextElevM = Math.round((BASE_GROUND_Y - poleBaseGroundY) / 2);
 
         if (nextScore !== sim.score) {
           sim.score = nextScore;
@@ -1107,10 +1101,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             sim.lastMilestone = milestone;
             playTone('milestone');
           }
-        }
-        if (nextElevM !== sim.elevationM) {
-          sim.elevationM = nextElevM;
-          setElevation(nextElevM);
         }
 
         if (sim.jumpBufferTimer > 0) {
@@ -1273,15 +1263,13 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
   if (!isOpen) return null;
 
-  const formattedElevation = elevation >= 0 ? `+${elevation} m` : `${elevation} m`;
-
   return createPortal(
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label={t('Eşyükselti Oyunu')}
+      aria-label={t('Arazi Koşusu')}
     >
       <div
         className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden select-none"
@@ -1291,19 +1279,15 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         <div className="px-4 py-3 bg-slate-800 text-white flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h3 className="text-sm font-black tracking-tight truncate">
-              {t('Eşyükselti Koşusu')}
+              {t('Arazi Koşusu')}
             </h3>
-            <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap overflow-hidden">
+            <div className="flex items-center gap-2 text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
               <span>
-                {t('Mesafe')}: <strong className="text-white">{distance}m</strong>
+                {t('Mesafe')}: <strong className="text-white">{distance} m</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                {t('Rakım')}: <strong className="text-sky-300">{formattedElevation}</strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {t('Rekor')}: <strong className="text-amber-300">{highScore}m</strong>
+                {t('Rekor')}: <strong className="text-amber-300">{highScore} m</strong>
               </span>
             </div>
           </div>
@@ -1331,7 +1315,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         </div>
 
         {/* Tall Fixed-height 2D Canvas Viewport */}
-        <div className="relative w-full h-[360px] sm:h-[390px] bg-slate-100 overflow-hidden touch-none">
+        <div className="relative w-full h-[460px] sm:h-[510px] max-h-[82dvh] bg-slate-100 overflow-hidden touch-none">
           <canvas
             ref={canvasRef}
             onPointerDown={(e) => {
@@ -1349,7 +1333,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             <div className="absolute inset-0 bg-slate-900/15 backdrop-blur-[1px] flex items-center justify-center p-4 pointer-events-none">
               <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-4 max-w-[310px] w-full text-center pointer-events-auto">
                 <p className="text-sm font-black text-slate-900">
-                  {t('Eşyükselti Koşusu')}
+                  {t('Arazi Koşusu')}
                 </p>
                 <p className="text-xs font-medium text-slate-600 mt-1.5 leading-relaxed">
                   {t('Eşyükselti tepeleri, dere yatakları, yol geçişleri ve harita dronlarını aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.')}
