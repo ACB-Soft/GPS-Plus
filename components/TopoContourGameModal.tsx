@@ -171,7 +171,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     grantedLifeTier: 0 as 0 | 250 | 500 | 1000,
     invulnerableTimer: 0,
     noticeTimer: 0,
-    speed: 172,
+    speed: 158,
     runPhase: 0,
     animTime: 0,
     features: [] as TerrainFeature[],
@@ -605,7 +605,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     sim.grantedLifeTier = 0;
     sim.invulnerableTimer = 0;
     sim.noticeTimer = 0;
-    sim.speed = 172;
+    sim.speed = 158;
     sim.runPhase = 0;
     sim.features = [];
     sim.lastFeatureKind = 'ridge';
@@ -796,13 +796,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       bottomY: number,
       tilt: number,
       groundAtPoleY: number | null,
-      invulnTimer: number
+      invulnTimer: number,
+      runPhase: number,
+      isGrounded: boolean,
+      isPlaying: boolean
     ) => {
+      ctx.save();
       if (invulnTimer > 0 && Math.floor(invulnTimer * 14) % 2 === 0) {
-        ctx.save();
         ctx.globalAlpha = 0.35;
-      } else {
-        ctx.save();
       }
 
       if (groundAtPoleY !== null) {
@@ -811,7 +812,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         ctx.save();
         ctx.fillStyle = `rgba(15, 23, 42, ${(0.16 * shadowScale).toFixed(3)})`;
         ctx.beginPath();
-        ctx.ellipse(x, groundAtPoleY + 3, 10 * shadowScale, 2.8 * shadowScale, 0, 0, Math.PI * 2);
+        ctx.ellipse(x + 1, groundAtPoleY + 3, 12 * shadowScale, 3 * shadowScale, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -819,39 +820,196 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.translate(x, bottomY);
       ctx.rotate(tilt);
 
+      // Leg & back-arm animation angles
+      let backLegAngle = -0.1;
+      let frontLegAngle = 0.1;
+      let backArmAngle = 0.14;
+      if (isPlaying) {
+        if (isGrounded) {
+          const stride = Math.sin(runPhase) * 0.56;
+          backLegAngle = -stride;
+          frontLegAngle = stride;
+          backArmAngle = stride * 0.58;
+        } else {
+          backLegAngle = -0.5;
+          frontLegAngle = 0.42;
+          backArmAngle = -0.52;
+        }
+      }
+
+      const drawLeg = (hipX: number, hipY: number, angle: number, isBack: boolean) => {
+        ctx.save();
+        ctx.translate(hipX, hipY);
+        ctx.rotate(angle);
+        ctx.fillStyle = isBack ? '#334155' : '#1E293B';
+        ctx.beginPath();
+        ctx.roundRect(-2.3, 0, 4.6, 10.6, 2);
+        ctx.fill();
+        // Work boot
+        ctx.fillStyle = isBack ? '#78350F' : '#451A03';
+        ctx.beginPath();
+        ctx.roundRect(-2.2, 9.6, 6.6, 3.6, 1.4);
+        ctx.fill();
+        ctx.restore();
+      };
+
+      // Back arm
+      ctx.save();
+      ctx.translate(-1.5, -21.5);
+      ctx.rotate(backArmAngle);
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.roundRect(-1.8, 0, 3.6, 8.2, 1.6);
+      ctx.fill();
+      ctx.fillStyle = '#FDBA74';
+      ctx.beginPath();
+      ctx.arc(0, 8.8, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Back leg
+      drawLeg(-1.2, -13, backLegAngle, true);
+
+      // Front leg
+      drawLeg(1.2, -13, frontLegAngle, false);
+
+      // Torso base + hi-vis surveyor safety vest
+      ctx.fillStyle = '#1E293B';
+      ctx.beginPath();
+      ctx.roundRect(-5.2, -23.8, 10.4, 12.2, 2.8);
+      ctx.fill();
+
+      ctx.fillStyle = '#F97316';
+      ctx.beginPath();
+      ctx.roundRect(-5.2, -23.2, 10.4, 11.2, 2.4);
+      ctx.fill();
+      ctx.strokeStyle = '#9A3412';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Reflective vest stripes
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(-4.7, -19.2, 9.4, 1.8);
+      ctx.fillRect(-4.7, -15.4, 9.4, 1.8);
+
+      // Head & face profile
+      ctx.fillStyle = '#FDBA74';
+      ctx.beginPath();
+      ctx.arc(0.8, -28.2, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(3.1, -28.5, 0.85, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pure white surveyor safety hard hat (tam beyaz baret)
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(0.6, -29.6, 5.1, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Pure white hard hat front brim
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(-4.6, -30.2, 12.2, 2.1, 1);
+      ctx.fill();
+      ctx.stroke();
+
+      // Slender GPS/GNSS Rover Jalon held in front hand
+      ctx.save();
+      ctx.translate(8.5, 0);
+      ctx.rotate(0.05);
+
+      // Pointed tip
       ctx.fillStyle = '#334155';
       ctx.beginPath();
-      ctx.moveTo(-2.5, -5);
-      ctx.lineTo(2.5, -5);
-      ctx.lineTo(0, 0);
+      ctx.moveTo(-1.2, -4);
+      ctx.lineTo(1.2, -4);
+      ctx.lineTo(0, -0.5);
       ctx.closePath();
       ctx.fill();
 
-      const shaftBottom = -5;
-      const shaftTop = -POLE_HEIGHT + 8;
+      // Slender carbon/red-white rover shaft
+      const shaftBottom = -4;
+      const shaftTop = -POLE_HEIGHT + 6;
       const shaftH = shaftBottom - shaftTop;
-      const segments = 4;
-      const segH = shaftH / segments;
-      const shaftW = 6.5;
+      const shaftW = 2.4;
 
-      for (let i = 0; i < segments; i++) {
-        const yTop = shaftTop + i * segH;
+      // Upper carbon fiber section
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-shaftW / 2, shaftTop, shaftW, shaftH * 0.55);
+
+      // Lower thin red & white rover markings
+      const lowerTop = shaftTop + shaftH * 0.55;
+      const lowerSegH = (shaftBottom - lowerTop) / 3;
+      for (let i = 0; i < 3; i++) {
         ctx.fillStyle = i % 2 === 0 ? '#DC2626' : '#FFFFFF';
-        ctx.fillRect(-shaftW / 2, yTop, shaftW, segH + 0.4);
+        ctx.fillRect(-shaftW / 2, lowerTop + i * lowerSegH, shaftW, lowerSegH + 0.3);
       }
 
       ctx.strokeStyle = '#0F172A';
-      ctx.lineWidth = 1.25;
+      ctx.lineWidth = 0.8;
       ctx.strokeRect(-shaftW / 2, shaftTop, shaftW, shaftH);
 
-      ctx.fillStyle = '#1E293B';
+      // Mounted GNSS Data Collector / Handheld Controller
+      ctx.save();
+      ctx.translate(1.4, -19.5);
+      ctx.rotate(-0.35);
+      ctx.fillStyle = '#0F172A';
       ctx.beginPath();
-      ctx.roundRect(-6.5, -POLE_HEIGHT - 1, 13, 10, 3);
+      ctx.roundRect(-1.5, -2.5, 4.6, 3.2, 0.8);
+      ctx.fill();
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(-0.8, -1.9, 3.2, 1.8);
+      ctx.restore();
+
+      // Top GNSS Rover Antenna Dome (Saucer Receiver)
+      const antY = -POLE_HEIGHT + 5.5;
+      // Dark collar base
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(-2.6, antY - 1.5, 5.2, 2);
+
+      // Saucer receiver body
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-5.8, antY - 2);
+      ctx.quadraticCurveTo(0, antY - 7.2, 5.8, antY - 2);
+      ctx.lineTo(4.8, antY - 0.8);
+      ctx.lineTo(-4.8, antY - 0.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // GNSS receiver cyan accent stripe & RTK green status LED
+      ctx.fillStyle = '#0284C7';
+      ctx.fillRect(-4.6, antY - 2.3, 9.2, 1.2);
+
+      ctx.fillStyle = '#10B981';
+      ctx.beginPath();
+      ctx.arc(2.5, antY - 3.3, 0.9, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#38BDF8';
+      ctx.restore();
+
+      // Front arm reaching to grip jalon
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 3.4;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(0, -POLE_HEIGHT + 4, 2.8, 0, Math.PI * 2);
+      ctx.moveTo(0.8, -21);
+      ctx.lineTo(7.4, -17.5);
+      ctx.stroke();
+
+      ctx.fillStyle = '#FDBA74';
+      ctx.beginPath();
+      ctx.arc(7.6, -17.5, 2, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
@@ -1776,7 +1934,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         }
       }
 
-      drawSurveyPole(ctx, POLE_X, sim.poleY + bobY, tilt, support.groundY, sim.invulnerableTimer);
+      drawSurveyPole(
+        ctx,
+        POLE_X,
+        sim.poleY + bobY,
+        tilt,
+        support.groundY,
+        sim.invulnerableTimer,
+        sim.runPhase,
+        sim.isGrounded,
+        gameStateRef.current === 'PLAYING'
+      );
 
       ctx.restore();
     };
@@ -1800,21 +1968,21 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           }
         }
 
-        // 4-tier progressive speed curve
+        // 4-tier smooth & gentle progressive speed curve
         if (sim.score < TIER_MEDIUM_SCORE) {
-          sim.speed = 172 + (sim.score / TIER_MEDIUM_SCORE) * 28;
+          sim.speed = 158 + (sim.score / TIER_MEDIUM_SCORE) * 22;
         } else if (sim.score < TIER_HARD_SCORE) {
-          sim.speed = 215 + ((sim.score - TIER_MEDIUM_SCORE) / 250) * 60;
+          sim.speed = 180 + ((sim.score - TIER_MEDIUM_SCORE) / 250) * 35;
         } else if (sim.score < TIER_EXPERT_SCORE) {
-          sim.speed = 275 + ((sim.score - TIER_HARD_SCORE) / 500) * 80;
+          sim.speed = 215 + ((sim.score - TIER_HARD_SCORE) / 500) * 45;
         } else {
-          sim.speed = Math.min(425, 355 + (sim.score - TIER_EXPERT_SCORE) * 0.08);
+          sim.speed = Math.min(315, 260 + (sim.score - TIER_EXPERT_SCORE) * 0.045);
         }
 
         const dx = sim.speed * dt;
         sim.distancePx += dx;
         sim.groundScroll += dx;
-        sim.runPhase += dt * (9.5 + (sim.speed - 172) * 0.025);
+        sim.runPhase += dt * (9.0 + (sim.speed - 158) * 0.025);
 
         const nextScore = Math.floor(sim.distancePx / PX_PER_METER);
         const poleBaseGroundY = getTerrainBaseY(sim.distancePx + POLE_X);
@@ -1863,9 +2031,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         for (let i = 0; i < sim.features.length; i++) {
           const f = sim.features[i];
           if (f.kind === 'pickup') {
-            f.x -= dx * 1.18;
+            f.x -= dx * 1.14;
           } else if (f.kind === 'drone') {
-            f.x -= dx * 1.12;
+            f.x -= dx * 1.1;
           } else {
             f.x -= dx;
           }
@@ -2164,16 +2332,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               <span>
                 {t('Rekor')}: <strong className="text-amber-300">{highScore} m</strong>
               </span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1" title={t('Yedek Can')}>
-                <i
-                  className={`fas fa-heart text-[10px] ${spareLives > 0 ? 'text-rose-400' : 'text-slate-500'}`}
-                  aria-hidden="true"
-                ></i>
-                <strong className={spareLives > 0 ? 'text-rose-300' : 'text-slate-400'}>
-                  ×{spareLives}
-                </strong>
-              </span>
             </div>
           </div>
 
@@ -2213,9 +2371,25 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             className="w-full h-full block cursor-pointer touch-none"
           />
 
-          {/* Non-blocking Stage & Life Notification Banner */}
+          {/* Top-right Spare Lives HUD inside Game Viewport */}
+          {gameState !== 'TITLE_MENU' && (
+            <div
+              className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/85 backdrop-blur-xs border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums pointer-events-none"
+              aria-label={`${t('Yedek Can')}: ${spareLives}`}
+            >
+              <i
+                className={`fas fa-heart text-[11px] ${spareLives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
+                aria-hidden="true"
+              ></i>
+              <strong className={spareLives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
+                ×{spareLives}
+              </strong>
+            </div>
+          )}
+
+          {/* Non-blocking Stage & Life Notification Banner (top-left so it never overlaps spare lives) */}
           {gameState === 'PLAYING' && phaseNotice && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-slate-900/85 text-white text-[11px] font-bold rounded-lg shadow-md whitespace-nowrap pointer-events-none animate-in fade-in duration-150">
+            <div className="absolute top-3 left-3 z-10 max-w-[calc(100%-96px)] truncate px-3 py-1 bg-slate-900/85 text-white text-[11px] font-bold rounded-lg shadow-md whitespace-nowrap pointer-events-none animate-in fade-in duration-150">
               {phaseNotice}
             </div>
           )}
