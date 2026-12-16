@@ -977,15 +977,30 @@ export const trToEnMap: Record<string, string> = {
   "Ekskavatöre Çarptın": "Hit Excavator",
   "Araca Çarptın": "Hit Field Truck",
   "Çalıya Takıldın": "Caught in Brush",
-  "Tel Çite Takıldın": "Hit Wire Fence",
   "Duvara Çarptın": "Hit Retaining Wall",
+  "Küçük Tepe": "Small Hill",
+  "Büyük Tepe": "Big Hill",
+  "Sınır Kazığı": "Survey Stake",
+  "Küçük Dere": "Small Creek",
+  "Büyük Dere": "Deep Creek",
+  "Çamur": "Mud Pit",
+  "Küçük Kaya": "Small Rock",
+  "Küçük Kütük": "Small Log",
+  "Kazı Çukuru": "Excavation",
+  "Çalı": "Brush",
+  "İstinat Duvarı": "Retaining Wall",
+  "Açık Rögar": "Open Manhole",
+  "Trafo": "Utility Box",
+  "4x4 Pikap": "4x4 Pickup",
+  "Harita Dronu": "Mapping Drone",
+  "Ekskavatör": "Excavator",
   "Orta Parkur · +1 Yedek Can": "Medium Tier · +1 Spare Life",
   "İleri Parkur · 2 Yedek Can": "Hard Tier · 2 Spare Lives",
   "Uzman Parkur · 3 Yedek Can": "Expert Tier · 3 Spare Lives",
   "Yedek Can Kullanıldı!": "Spare Life Used!",
   "Sesi Aç": "Unmute",
   "Sesi Kapat": "Mute",
-  "Eşyükselti tepeleri, dere yatakları, yol geçişleri ve saha engellerini aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.": "Cross contour hills, creeks, road crossings, and field hazards. Tap to hop, hold briefly to jump farther."
+  "Eşyükselti tepeleri, dere yatakları ve saha engellerini aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.": "Cross contour hills, creeks, and field hazards. Tap to hop, hold briefly to jump farther."
 };
 
 /**
