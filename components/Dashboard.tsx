@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { BRAND_NAME } from '../version';
 import { useLanguage } from '../utils/LanguageContext';
 import Modal from './Modal';
+import TopoContourGameModal from './TopoContourGameModal';
 
 interface Props {
   onStartCapture: () => void;
@@ -24,6 +25,7 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [isInstallable, setIsInstallable] = useState(false);
   const [isIosDevice, setIsIosDevice] = useState(false);
+  const [showTopoGame, setShowTopoGame] = useState(false);
 
   useEffect(() => {
     // Detect iOS
@@ -154,7 +156,7 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
       </div>
 
       {/* Ayarlar ve Yardım Butonları - Sağ Üst Köşe */}
-      <div className="absolute top-6 right-8 z-20 flex gap-3">
+      <div className="absolute top-6 right-8 z-20 flex gap-2.5 sm:gap-3">
         {/* Uygulamayı Yükle Butonu */}
         {isInstallable && (
           <button 
@@ -165,6 +167,30 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
             <i className="fas fa-download text-xl group-hover:text-blue-600 transition-colors"></i>
           </button>
         )}
+
+        {/* Eşyükselti Mini Oyunu Butonu */}
+        <button
+          type="button"
+          onClick={() => setShowTopoGame(true)}
+          className="w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center shadow-xl border border-blue-200 text-slate-600 active:scale-90 transition-all hover:bg-blue-100 group cursor-pointer"
+          title={t("Eşyükselti Oyunu")}
+          aria-label={t("Eşyükselti Oyunu")}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            className="w-5 h-5 group-hover:text-blue-600 transition-colors"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 19c2.5-7 5-10 7.5-10s4 4.5 6 4.5S19.5 11 21 19" />
+            <path d="M6.5 19c1.5-3.8 2.8-5.2 4-5.2s2.4 2.4 4.2 2.4" />
+            <circle cx="10.5" cy="5.5" r="1.5" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
 
         {/* Ayarlar Butonu */}
         <button 
@@ -303,6 +329,11 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
           <p>{t("Kurulumu başlatmak için Yükle butonuna tıklayın.")}</p>
         )}
       </Modal>
+
+      <TopoContourGameModal
+        isOpen={showTopoGame}
+        onClose={() => setShowTopoGame(false)}
+      />
     </div>
   );
 };

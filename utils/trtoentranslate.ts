@@ -961,7 +961,20 @@ export const trToEnMap: Record<string, string> = {
   "Fotoğraf": "Photos",
   "Bu projede fotoğraf yok": "No photos in this project",
   "Seçili projede dışa aktarılacak fotoğraf bulunamadı.": "No photos found to export in the selected project.",
-  "Fotoğraflar ZIP olarak indirilirken bir hata oluştu.": "An error occurred while downloading photos as ZIP."
+  "Fotoğraflar ZIP olarak indirilirken bir hata oluştu.": "An error occurred while downloading photos as ZIP.",
+  "Eşyükselti Oyunu": "Topo Runner",
+  "Eşyükselti Koşusu": "Topo Runner",
+  "Rekor": "Best",
+  "Başla": "Start",
+  "Tekrar Oyna": "Play Again",
+  "Yeni Rekor!": "New Best!",
+  "Engele Takıldın": "Hit an Obstacle",
+  "Dereye Düştün": "Fell in Creek",
+  "Sesi Aç": "Unmute",
+  "Sesi Kapat": "Mute",
+  "Zıpla (Basılı Tut)": "Jump",
+  "Dokun zıpla · Kısa basılı tut = Uzağa atla": "Tap to jump · Brief hold = Jump farther",
+  "Eşyükselti tepeleri, dere yatakları ve köprüleri aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.": "Cross contour ridges, creeks, and bridges. Tap to hop, hold briefly to jump farther."
 };
 
 /**
