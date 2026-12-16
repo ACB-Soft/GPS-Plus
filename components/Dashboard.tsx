@@ -178,17 +178,34 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
         >
           <svg
             viewBox="0 0 24 24"
-            className="w-5 h-5 group-hover:text-blue-600 transition-colors"
+            className="w-6 h-6 group-hover:text-blue-600 transition-colors"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"
             aria-hidden="true"
           >
-            <path d="M3 19c2.5-7 5-10 7.5-10s4 4.5 6 4.5S19.5 11 21 19" />
-            <path d="M6.5 19c1.5-3.8 2.8-5.2 4-5.2s2.4 2.4 4.2 2.4" />
-            <circle cx="10.5" cy="5.5" r="1.5" fill="currentColor" stroke="none" />
+            <defs>
+              <mask id="arazi-gamepad-cutout">
+                <rect x="0" y="0" width="24" height="24" fill="white" />
+                <rect x="5.7" y="15.8" width="3.6" height="1.4" rx="0.5" fill="black" />
+                <rect x="6.8" y="14.7" width="1.4" height="3.6" rx="0.5" fill="black" />
+                <circle cx="17.2" cy="15.4" r="0.95" fill="black" />
+                <circle cx="15.2" cy="17.4" r="0.95" fill="black" />
+              </mask>
+            </defs>
+            {/* Üst bölüm: Eski eşyükselti eğrileri simgesi */}
+            <circle cx="10.5" cy="2.6" r="1.2" fill="currentColor" stroke="none" />
+            <path d="M3 11.2c2.5-4.9 5-7 7.5-7s4 3.15 6 3.15S19.5 5.6 21 11.2" />
+            <path d="M6.5 11.2c1.5-2.66 2.8-3.64 4-3.64s2.4 1.68 4.2 1.68" />
+            {/* Alt bölüm: Oyun konsolu (gamepad) */}
+            <path
+              d="M7 13h10c1.9 0 3.3 1.2 3.8 3l.6 2.8c.3 1.5-.8 2.9-2.3 2.9-1 0-1.8-.5-2.3-1.3l-.6-1H7.8l-.6 1c-.5.8-1.3 1.3-2.3 1.3-1.5 0-2.6-1.4-2.3-2.9l.6-2.8C3.7 14.2 5.1 13 7 13z"
+              fill="currentColor"
+              stroke="none"
+              mask="url(#arazi-gamepad-cutout)"
+            />
           </svg>
         </button>
 
