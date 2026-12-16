@@ -964,41 +964,49 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       isPenalty: boolean
     ) => {
       const name = t(rawName);
-      const clampedY = Math.min(LOGICAL_H - 6, y);
+      const pxScale = ctx.getTransform().a || 1;
+      const snap = (v: number) => Math.round(v * pxScale) / pxScale;
+
       ctx.save();
-      ctx.font = '700 8.5px "JetBrains Mono", monospace';
-      ctx.textBaseline = 'alphabetic';
+      const nameFont = '600 10px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      const penFont = '700 10px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+
+      ctx.font = nameFont;
+      const nameW = ctx.measureText(name).width;
+      const penText = '-25';
+      ctx.font = penFont;
+      const penW = isPenalty ? ctx.measureText(penText).width : 0;
+
+      const cardW = Math.ceil(Math.max(nameW, penW) + 12);
+      const cardH = isPenalty ? 25 : 15;
+      const rawTopY = y - 6;
+      const cardTopY = snap(Math.min(LOGICAL_H - cardH - 3, rawTopY));
+      const cardLeftX = snap(cx - cardW / 2);
+      const centerX = snap(cx);
+
+      // Soft matte survey callout plate (eliminates harsh subpixel halo shimmer)
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(cardLeftX, cardTopY, cardW, cardH, 3.5);
+      ctx.fill();
+
+      ctx.strokeStyle = isPenalty ? 'rgba(220, 38, 38, 0.22)' : 'rgba(100, 116, 139, 0.22)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      ctx.font = nameFont;
+      ctx.fillStyle = '#1E293B';
+      ctx.fillText(name, centerX, snap(cardTopY + 7.8));
 
       if (isPenalty) {
-        const penaltyText = ' -25';
-        const nameW = ctx.measureText(name).width;
-        ctx.font = '900 8.5px "JetBrains Mono", monospace';
-        const penW = ctx.measureText(penaltyText).width;
-        const startX = cx - (nameW + penW) / 2;
-
-        ctx.textAlign = 'left';
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(248, 250, 252, 0.94)';
-        ctx.lineWidth = 3;
-
-        ctx.font = '700 8.5px "JetBrains Mono", monospace';
-        ctx.strokeText(name, startX, clampedY);
-        ctx.fillStyle = '#334155';
-        ctx.fillText(name, startX, clampedY);
-
-        ctx.font = '900 8.5px "JetBrains Mono", monospace';
-        ctx.strokeText(penaltyText, startX + nameW, clampedY);
+        ctx.font = penFont;
         ctx.fillStyle = '#DC2626';
-        ctx.fillText(penaltyText, startX + nameW, clampedY);
-      } else {
-        ctx.textAlign = 'center';
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(248, 250, 252, 0.94)';
-        ctx.lineWidth = 3;
-        ctx.strokeText(name, cx, clampedY);
-        ctx.fillStyle = '#334155';
-        ctx.fillText(name, cx, clampedY);
+        ctx.fillText(penText, centerX, snap(cardTopY + 18.8));
       }
+
       ctx.restore();
     };
 
@@ -1006,7 +1014,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const yLeft = getTerrainBaseY(distancePx + obs.x);
       const yRight = getTerrainBaseY(distancePx + obs.x + obs.width);
       const midGroundY = (yLeft + yRight) / 2;
-      const bedY = Math.min(LOGICAL_H - 18, midGroundY + obs.height);
+      const bedY = Math.min(LOGICAL_H - 31, midGroundY + obs.height);
       const actualDepth = Math.max(22, bedY - midGroundY);
       const isDeepCreek = obs.impactType === 'life';
       const waterY = midGroundY + (isDeepCreek ? 12 : 10);
@@ -1090,7 +1098,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const yLeft = getTerrainBaseY(distancePx + obs.x);
       const yRight = getTerrainBaseY(distancePx + obs.x + obs.width);
       const midY = (yLeft + yRight) / 2;
-      const bedY = Math.min(LOGICAL_H - 18, midY + obs.height);
+      const bedY = Math.min(LOGICAL_H - 31, midY + obs.height);
 
       ctx.fillStyle = '#A8A29E';
       ctx.beginPath();
@@ -1138,7 +1146,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const yLeft = getTerrainBaseY(distancePx + obs.x);
       const yRight = getTerrainBaseY(distancePx + obs.x + obs.width);
       const midY = (yLeft + yRight) / 2;
-      const bedY = Math.min(LOGICAL_H - 18, midY + obs.height);
+      const bedY = Math.min(LOGICAL_H - 26, midY + obs.height);
 
       // Concrete manhole shaft walls with vertical depth darkening
       const concreteGrad = ctx.createLinearGradient(0, midY, 0, bedY);
@@ -1209,7 +1217,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const yLeft = getTerrainBaseY(distancePx + pitStart);
       const yRight = getTerrainBaseY(distancePx + pitEnd);
       const midY = (yLeft + yRight) / 2;
-      const bedY = Math.min(LOGICAL_H - 18, midY + obs.height);
+      const bedY = Math.min(LOGICAL_H - 26, midY + obs.height);
 
       // Deep trench earth cutaway gradient
       const trenchGrad = ctx.createLinearGradient(0, midY, 0, bedY);
@@ -1730,7 +1738,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.arc(cx, droneY + 4.5, 2.5, 0, Math.PI * 2);
       ctx.fill();
 
-      const labelY = obs.droneIsOverhead ? droneY + 17 : localGroundY + 13;
+      const steadyDroneY = localGroundY - (obs.droneHoverHeight ?? 20);
+      const labelY = obs.droneIsOverhead ? steadyDroneY + 17 : localGroundY + 13;
       drawFeatureLabel(ctx, cx, labelY, obs.label, false);
     };
 
