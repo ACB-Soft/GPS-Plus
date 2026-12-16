@@ -5,57 +5,59 @@ import safeStorage from '../utils/safeStorage';
 
 type GameState = 'TITLE_MENU' | 'PLAYING' | 'GAME_OVER';
 type GapBucket = 'tight' | 'medium' | 'wide';
+type ImpactType = 'penalty' | 'life' | 'none';
+
 type TerrainFeatureKind =
   | 'ridge'
+  | 'stake'
   | 'creek'
   | 'road'
-  | 'benchmark'
-  | 'tripod'
-  | 'excavation'
-  | 'rock'
-  | 'bush'
-  | 'log'
+  | 'grate'
   | 'mud'
+  | 'rock'
+  | 'log'
+  | 'excavation'
+  | 'bush'
   | 'fence'
   | 'retaining_wall'
+  | 'manhole'
+  | 'transformer'
   | 'pickup'
   | 'drone'
-  | 'overhead_branch';
+  | 'excavator';
 
 type CrashReason =
   | 'obstacle'
   | 'water'
   | 'drone'
-  | 'road'
-  | 'mud'
   | 'excavation'
-  | 'tripod'
+  | 'manhole'
+  | 'transformer'
+  | 'excavator'
   | 'pickup'
-  | 'overhead'
-  | 'rock'
   | 'bush'
-  | 'log'
   | 'fence'
   | 'wall';
 
 interface TerrainFeature {
   kind: TerrainFeatureKind;
+  impactType: ImpactType;
   x: number;
   width: number;
   height: number;
   plateauRatio: number;
-  // Road crossing with left & right bankets (shoulders)
   banketWidth?: number;
-  roadBarrierOffset?: number;
-  roadBarrierWidth?: number;
-  roadBarrierHeight?: number;
-  // Drone / overhead hazard
   droneHoverHeight?: number;
   droneIsOverhead?: boolean;
-  overheadVariant?: 'branch' | 'wire';
-  // Excavation cone
   coneOffset?: number;
   label: string;
+}
+
+interface FloatingPenalty {
+  text: string;
+  x: number;
+  y: number;
+  timer: number;
 }
 
 interface Props {
@@ -75,6 +77,8 @@ const TIER_MEDIUM_SCORE = 250;
 const TIER_HARD_SCORE = 500;
 const TIER_EXPERT_SCORE = 1000;
 const ROLLING_START_WORLD_X = TIER_MEDIUM_SCORE * PX_PER_METER;
+
+const PENALTY_DEDUCTION = 25;
 
 // Responsive jump physics: crisp quick tap + brief hold for high/long jump
 const JUMP_INITIAL_VY = -425;
@@ -165,12 +169,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     holdTimer: 0,
     jumpBufferTimer: 0,
     distancePx: 0,
+    penaltyPoints: 0,
     score: 0,
     lastMilestone: 0,
     spareLives: 0,
     grantedLifeTier: 0 as 0 | 250 | 500 | 1000,
     invulnerableTimer: 0,
     noticeTimer: 0,
+    floatingPenalty: null as FloatingPenalty | null,
     speed: 158,
     runPhase: 0,
     animTime: 0,
@@ -201,7 +207,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     return audioCtxRef.current;
   }, []);
 
-  const playTone = useCallback((type: 'jump' | 'milestone' | 'crash' | 'splash' | 'rescue') => {
+  const playTone = useCallback((type: 'jump' | 'milestone' | 'crash' | 'splash' | 'rescue' | 'penalty') => {
     if (isMutedRef.current) return;
     const ctx = ensureAudioContext();
     if (!ctx) return;
@@ -237,6 +243,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
       osc.start(now);
       osc.stop(now + 0.27);
+    } else if (type === 'penalty') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(280, now);
+      osc.frequency.exponentialRampToValueAtTime(165, now + 0.14);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.start(now);
+      osc.stop(now + 0.17);
     } else if (type === 'splash') {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(320, now);
@@ -259,14 +273,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const spawnNextFeature = useCallback((startFromX: number) => {
     const sim = simRef.current;
     const speed = sim.speed;
-    const predictedScoreAtSpawn = Math.floor((sim.distancePx + startFromX) / PX_PER_METER);
+    const predictedWorldMeters = Math.floor((sim.distancePx + startFromX) / PX_PER_METER);
 
     const tier: 1 | 2 | 3 | 4 =
-      predictedScoreAtSpawn >= TIER_EXPERT_SCORE
+      predictedWorldMeters >= TIER_EXPERT_SCORE
         ? 4
-        : predictedScoreAtSpawn >= TIER_HARD_SCORE
+        : predictedWorldMeters >= TIER_HARD_SCORE
           ? 3
-          : predictedScoreAtSpawn >= TIER_MEDIUM_SCORE
+          : predictedWorldMeters >= TIER_MEDIUM_SCORE
             ? 2
             : 1;
 
@@ -296,75 +310,51 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
     let baseX = startFromX + gap;
 
-    if (tier === 1) {
-      // Tier 1 (0–249m): flat easy course — only gentle single hills & narrow creeks
-      const chosenKind: TerrainFeatureKind = sim.lastFeatureKind === 'ridge' ? 'creek' : Math.random() < 0.55 ? 'ridge' : 'creek';
-      sim.lastFeatureKind = chosenKind;
-
-      if (chosenKind === 'ridge') {
-        const h = 18 + Math.random() * 10;
-        const w = 28 + Math.random() * 14;
-        sim.features.push({
-          kind: 'ridge',
-          x: baseX,
-          width: w,
-          height: h,
-          plateauRatio: 0,
-          label: `+${Math.round(h / 5) * 5}m`,
-        });
-      } else {
-        const w = 40 + Math.random() * 18;
-        const depth = 18 + Math.random() * 6;
-        sim.features.push({
-          kind: 'creek',
-          x: baseX,
-          width: w,
-          height: depth,
-          plateauRatio: 0,
-          label: '-5m',
-        });
-      }
-      return;
-    }
-
-    // Tier 2 (250–499m): sloped terrain + road work/crossings + wide creeks + medium ridges
-    // Tier 3 (500–999m): unlocks all land, nature & structural survey obstacles
-    // Tier 4 (1000+m): unlocks moving 4x4 pickup, mapping drone & overhead branch/power line
     let pool: TerrainFeatureKind[];
-    if (tier === 2) {
-      pool = ['ridge', 'creek', 'road'];
+    if (tier === 1) {
+      // Tier 1 (0–249m): Easy flat course — small ridge (-25), boundary stake (-25), narrow creek (life)
+      pool = ['ridge', 'stake', 'creek'];
+    } else if (tier === 2) {
+      // Tier 2 (250–499m): Sloped terrain, barrier-free banket road, storm grate (-25), wide creek (life), big/small ridges
+      pool = ['ridge', 'stake', 'creek', 'road', 'grate'];
     } else if (tier === 3) {
+      // Tier 3 (500–999m): Unlocks mud (-25), small rock (-25), small log (-25), excavation, bush, wire fence, wall, manhole, transformer
       pool = [
         'ridge',
+        'stake',
         'creek',
         'road',
-        'benchmark',
-        'tripod',
-        'excavation',
-        'rock',
-        'bush',
-        'log',
+        'grate',
         'mud',
+        'rock',
+        'log',
+        'excavation',
+        'bush',
         'fence',
         'retaining_wall',
+        'manhole',
+        'transformer',
       ];
     } else {
+      // Tier 4 (1000+m): Unlocks 4x4 pickup, mapping drone, and excavator
       pool = [
         'ridge',
+        'stake',
         'creek',
         'road',
-        'benchmark',
-        'tripod',
-        'excavation',
-        'rock',
-        'bush',
-        'log',
+        'grate',
         'mud',
+        'rock',
+        'log',
+        'excavation',
+        'bush',
         'fence',
         'retaining_wall',
+        'manhole',
+        'transformer',
         'pickup',
         'drone',
-        'overhead_branch',
+        'excavator',
       ];
     }
 
@@ -373,181 +363,212 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     sim.lastFeatureKind = chosenKind;
 
     if (chosenKind === 'pickup' || chosenKind === 'drone') {
-      // Extra headroom so faster moving obstacles never collide into preceding obstacle on screen
       baseX += 46;
     }
 
     switch (chosenKind) {
       case 'ridge': {
-        const isWide = Math.random() < 0.52;
-        const h = tier === 2 ? 28 + Math.random() * 14 : 33 + Math.random() * 17;
-        const w = isWide ? 70 + Math.random() * 30 : 34 + Math.random() * 16;
+        // Tier 1: always small penalty hill (<28). Tier 2+: mix of small penalty hill and big/plateau life-loss hill
+        const isSmall = tier === 1 ? true : Math.random() < 0.35;
+        if (isSmall) {
+          const h = 17 + Math.random() * 7;
+          const w = 28 + Math.random() * 12;
+          sim.features.push({
+            kind: 'ridge',
+            impactType: 'penalty',
+            x: baseX,
+            width: w,
+            height: h,
+            plateauRatio: 0,
+            label: '-25',
+          });
+        } else {
+          const isWide = Math.random() < 0.52;
+          const h = tier === 2 ? 30 + Math.random() * 12 : 34 + Math.random() * 15;
+          const w = isWide ? 70 + Math.random() * 28 : 36 + Math.random() * 15;
+          sim.features.push({
+            kind: 'ridge',
+            impactType: 'life',
+            x: baseX,
+            width: w,
+            height: h,
+            plateauRatio: isWide ? 0.44 : 0,
+            label: `+${Math.round(h / 5) * 5}m`,
+          });
+        }
+        break;
+      }
+      case 'stake': {
         sim.features.push({
-          kind: 'ridge',
+          kind: 'stake',
+          impactType: 'penalty',
           x: baseX,
-          width: w,
-          height: h,
-          plateauRatio: isWide ? 0.44 : 0,
-          label: `+${Math.round(h / 5) * 5}m`,
+          width: 11,
+          height: 20 + Math.random() * 4,
+          plateauRatio: 0,
+          label: '-25',
         });
         break;
       }
       case 'creek': {
-        const w = tier === 2 ? 72 + Math.random() * 42 : 76 + Math.random() * 44;
-        const depth = 24 + Math.random() * 10;
+        const w = tier === 1 ? 40 + Math.random() * 18 : 72 + Math.random() * 42;
+        const depth = tier === 1 ? 18 + Math.random() * 6 : 24 + Math.random() * 10;
         sim.features.push({
           kind: 'creek',
+          impactType: 'life',
           x: baseX,
           width: w,
           height: depth,
           plateauRatio: 0,
-          label: `-${Math.round(depth / 3) * 2}m`,
+          label: tier === 1 ? '-5m' : `-${Math.round(depth / 3) * 2}m`,
         });
         break;
       }
       case 'road': {
+        // Barrier-free asphalt roadway with left & right gravel shoulders (bankets)
         const banketWidth = 24;
         const asphaltW = 86 + Math.random() * 34;
         const totalW = banketWidth * 2 + asphaltW;
-        const barrierW = 28 + Math.random() * 12;
-        const barrierH = 22 + Math.random() * 8;
-        const barrierOffset = (totalW - barrierW) / 2;
         sim.features.push({
           kind: 'road',
+          impactType: 'none',
           x: baseX,
           width: totalW,
-          height: barrierH,
+          height: 7,
           plateauRatio: 0,
           banketWidth,
-          roadBarrierOffset: barrierOffset,
-          roadBarrierWidth: barrierW,
-          roadBarrierHeight: barrierH,
           label: 'YOL',
         });
         break;
       }
-      case 'benchmark': {
-        const w = 26 + Math.random() * 8;
-        const h = 28 + Math.random() * 10;
+      case 'grate': {
         sim.features.push({
-          kind: 'benchmark',
+          kind: 'grate',
+          impactType: 'penalty',
           x: baseX,
-          width: w,
-          height: h,
+          width: 34 + Math.random() * 8,
+          height: 11,
           plateauRatio: 0,
-          label: '△',
+          label: '-25',
         });
         break;
       }
-      case 'tripod': {
-        const w = 26 + Math.random() * 5;
-        const h = 33 + Math.random() * 6;
+      case 'mud': {
         sim.features.push({
-          kind: 'tripod',
+          kind: 'mud',
+          impactType: 'penalty',
           x: baseX,
-          width: w,
-          height: h,
+          width: 70 + Math.random() * 32,
+          height: 17 + Math.random() * 5,
           plateauRatio: 0,
-          label: 'NİVO',
+          label: 'ÇAMUR -25',
+        });
+        break;
+      }
+      case 'rock': {
+        // Small rock outcrop (-25 penalty)
+        sim.features.push({
+          kind: 'rock',
+          impactType: 'penalty',
+          x: baseX,
+          width: 24 + Math.random() * 8,
+          height: 17 + Math.random() * 5,
+          plateauRatio: 0,
+          label: '-25',
+        });
+        break;
+      }
+      case 'log': {
+        // Small fallen log (-25 penalty)
+        sim.features.push({
+          kind: 'log',
+          impactType: 'penalty',
+          x: baseX,
+          width: 36 + Math.random() * 14,
+          height: 14 + Math.random() * 3,
+          plateauRatio: 0,
+          label: '-25',
         });
         break;
       }
       case 'excavation': {
-        const w = 62 + Math.random() * 24;
-        const depth = 26 + Math.random() * 6;
         sim.features.push({
           kind: 'excavation',
+          impactType: 'life',
           x: baseX,
-          width: w,
-          height: depth,
+          width: 62 + Math.random() * 24,
+          height: 26 + Math.random() * 6,
           plateauRatio: 0,
           coneOffset: 4,
           label: 'KAZI',
         });
         break;
       }
-      case 'rock': {
-        const isTall = Math.random() < 0.5;
-        const w = isTall ? 28 + Math.random() * 10 : 40 + Math.random() * 12;
-        const h = isTall ? 32 + Math.random() * 8 : 24 + Math.random() * 7;
-        sim.features.push({
-          kind: 'rock',
-          x: baseX,
-          width: w,
-          height: h,
-          plateauRatio: 0,
-          label: '',
-        });
-        break;
-      }
       case 'bush': {
-        const w = 58 + Math.random() * 26;
-        const h = 19 + Math.random() * 5;
         sim.features.push({
           kind: 'bush',
+          impactType: 'life',
           x: baseX,
-          width: w,
-          height: h,
+          width: 58 + Math.random() * 26,
+          height: 20 + Math.random() * 5,
           plateauRatio: 0,
           label: '',
-        });
-        break;
-      }
-      case 'log': {
-        const w = 44 + Math.random() * 18;
-        const h = 18 + Math.random() * 4;
-        sim.features.push({
-          kind: 'log',
-          x: baseX,
-          width: w,
-          height: h,
-          plateauRatio: 0,
-          label: '',
-        });
-        break;
-      }
-      case 'mud': {
-        const w = 74 + Math.random() * 34;
-        const depth = 17 + Math.random() * 5;
-        sim.features.push({
-          kind: 'mud',
-          x: baseX,
-          width: w,
-          height: depth,
-          plateauRatio: 0,
-          label: 'ÇAMUR',
         });
         break;
       }
       case 'fence': {
-        const w = 26 + Math.random() * 8;
-        const h = 34 + Math.random() * 7;
+        // Wire fence (tel çit)
         sim.features.push({
           kind: 'fence',
+          impactType: 'life',
           x: baseX,
-          width: w,
-          height: h,
+          width: 28 + Math.random() * 8,
+          height: 34 + Math.random() * 7,
           plateauRatio: 0,
           label: '',
         });
         break;
       }
       case 'retaining_wall': {
-        const w = 68 + Math.random() * 28;
-        const h = 22 + Math.random() * 6;
         sim.features.push({
           kind: 'retaining_wall',
+          impactType: 'life',
           x: baseX,
-          width: w,
-          height: h,
+          width: 68 + Math.random() * 28,
+          height: 22 + Math.random() * 6,
           plateauRatio: 0,
           label: 'ŞEV',
+        });
+        break;
+      }
+      case 'manhole': {
+        sim.features.push({
+          kind: 'manhole',
+          impactType: 'life',
+          x: baseX,
+          width: 46 + Math.random() * 12,
+          height: 28,
+          plateauRatio: 0,
+          label: 'RÖGAR',
+        });
+        break;
+      }
+      case 'transformer': {
+        sim.features.push({
+          kind: 'transformer',
+          impactType: 'life',
+          x: baseX,
+          width: 28 + Math.random() * 6,
+          height: 32 + Math.random() * 6,
+          plateauRatio: 0,
+          label: '⚡',
         });
         break;
       }
       case 'pickup': {
         sim.features.push({
           kind: 'pickup',
+          impactType: 'life',
           x: baseX,
           width: 58,
           height: 26,
@@ -561,6 +582,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         const hoverH = isOverhead ? 62 : 18 + Math.random() * 6;
         sim.features.push({
           kind: 'drone',
+          impactType: 'life',
           x: baseX,
           width: 36,
           height: 16,
@@ -571,18 +593,15 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         });
         break;
       }
-      case 'overhead_branch': {
-        const variant = Math.random() < 0.55 ? 'branch' : 'wire';
+      case 'excavator': {
         sim.features.push({
-          kind: 'overhead_branch',
+          kind: 'excavator',
+          impactType: 'life',
           x: baseX,
-          width: variant === 'branch' ? 62 : 70,
-          height: 24,
+          width: 64,
+          height: 30,
           plateauRatio: 0,
-          droneHoverHeight: 54,
-          droneIsOverhead: true,
-          overheadVariant: variant,
-          label: variant === 'branch' ? 'DAL' : 'HAT',
+          label: 'KEPÇE',
         });
         break;
       }
@@ -599,12 +618,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     sim.holdTimer = 0;
     sim.jumpBufferTimer = 0;
     sim.distancePx = 0;
+    sim.penaltyPoints = 0;
     sim.score = 0;
     sim.lastMilestone = 0;
     sim.spareLives = 0;
     sim.grantedLifeTier = 0;
     sim.invulnerableTimer = 0;
     sim.noticeTimer = 0;
+    sim.floatingPenalty = null;
     sim.speed = 158;
     sim.runPhase = 0;
     sim.features = [];
@@ -614,11 +635,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     // Gentle Tier 1 (< 250m) initial features
     sim.features.push({
       kind: 'ridge',
+      impactType: 'penalty',
       x: logicalW + 80,
       width: 34,
-      height: 22,
+      height: 20,
       plateauRatio: 0,
-      label: '+20m',
+      label: '-25',
     });
     spawnNextFeature(logicalW + 114);
     const tail = sim.features[sim.features.length - 1];
@@ -680,6 +702,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     setIsNewRecord(false);
     setCrashReason('obstacle');
     simRef.current.distancePx = 0;
+    simRef.current.penaltyPoints = 0;
     simRef.current.poleY = BASE_GROUND_Y;
     simRef.current.poleVy = 0;
     simRef.current.isGrounded = true;
@@ -688,21 +711,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     simRef.current.grantedLifeTier = 0;
     simRef.current.invulnerableTimer = 0;
     simRef.current.noticeTimer = 0;
+    simRef.current.floatingPenalty = null;
     simRef.current.features = [
-      { kind: 'ridge', x: 140, width: 36, height: 24, plateauRatio: 0, label: '+20m' },
-      { kind: 'creek', x: 215, width: 52, height: 20, plateauRatio: 0, label: '-5m' },
-      {
-        kind: 'road',
-        x: 295,
-        width: 138,
-        height: 24,
-        plateauRatio: 0,
-        banketWidth: 24,
-        roadBarrierOffset: 54,
-        roadBarrierWidth: 30,
-        roadBarrierHeight: 24,
-        label: 'YOL',
-      },
+      { kind: 'ridge', impactType: 'penalty', x: 135, width: 34, height: 20, plateauRatio: 0, label: '-25' },
+      { kind: 'creek', impactType: 'life', x: 205, width: 52, height: 20, plateauRatio: 0, label: '-5m' },
+      { kind: 'road', impactType: 'none', x: 285, width: 136, height: 7, plateauRatio: 0, banketWidth: 24, label: 'YOL' },
     ];
   }, [isOpen]);
 
@@ -763,7 +776,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const slopeTilt = Math.atan2(nextY - baseY, 4);
 
       for (const f of features) {
-        if (f.kind === 'creek' || f.kind === 'mud') {
+        if (f.kind === 'creek' || f.kind === 'mud' || f.kind === 'manhole') {
           if (!allowPitSafety && screenX > f.x + 5 && screenX < f.x + f.width - 5) {
             return { groundY: null, slopeTilt: 0 };
           }
@@ -790,7 +803,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       return { groundY: baseY, slopeTilt };
     };
 
-    const drawSurveyPole = (
+    const drawSurveyor = (
       ctx: CanvasRenderingContext2D,
       x: number,
       bottomY: number,
@@ -820,7 +833,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.translate(x, bottomY);
       ctx.rotate(tilt);
 
-      // Leg & back-arm animation angles
       let backLegAngle = -0.1;
       let frontLegAngle = 0.1;
       let backArmAngle = 0.14;
@@ -845,7 +857,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         ctx.beginPath();
         ctx.roundRect(-2.3, 0, 4.6, 10.6, 2);
         ctx.fill();
-        // Work boot
         ctx.fillStyle = isBack ? '#78350F' : '#451A03';
         ctx.beginPath();
         ctx.roundRect(-2.2, 9.6, 6.6, 3.6, 1.4);
@@ -867,10 +878,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fill();
       ctx.restore();
 
-      // Back leg
       drawLeg(-1.2, -13, backLegAngle, true);
-
-      // Front leg
       drawLeg(1.2, -13, frontLegAngle, false);
 
       // Torso base + hi-vis surveyor safety vest
@@ -887,12 +895,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // Reflective vest stripes
       ctx.fillStyle = '#F8FAFC';
       ctx.fillRect(-4.7, -19.2, 9.4, 1.8);
       ctx.fillRect(-4.7, -15.4, 9.4, 1.8);
 
-      // Head & face profile
+      // Head & face
       ctx.fillStyle = '#FDBA74';
       ctx.beginPath();
       ctx.arc(0.8, -28.2, 4.2, 0, Math.PI * 2);
@@ -903,7 +910,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.arc(3.1, -28.5, 0.85, 0, Math.PI * 2);
       ctx.fill();
 
-      // Pure white surveyor safety hard hat (tam beyaz baret)
+      // Pure white surveyor safety hard hat
       ctx.fillStyle = '#FFFFFF';
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = 1.1;
@@ -913,19 +920,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fill();
       ctx.stroke();
 
-      // Pure white hard hat front brim
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
       ctx.roundRect(-4.6, -30.2, 12.2, 2.1, 1);
       ctx.fill();
       ctx.stroke();
 
-      // Slender GPS/GNSS Rover Jalon held in front hand
+      // Slender GPS/GNSS Rover Jalon
       ctx.save();
       ctx.translate(8.5, 0);
       ctx.rotate(0.05);
 
-      // Pointed tip
       ctx.fillStyle = '#334155';
       ctx.beginPath();
       ctx.moveTo(-1.2, -4);
@@ -934,17 +939,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.closePath();
       ctx.fill();
 
-      // Slender carbon/red-white rover shaft
       const shaftBottom = -4;
       const shaftTop = -POLE_HEIGHT + 6;
       const shaftH = shaftBottom - shaftTop;
       const shaftW = 2.4;
 
-      // Upper carbon fiber section
       ctx.fillStyle = '#334155';
       ctx.fillRect(-shaftW / 2, shaftTop, shaftW, shaftH * 0.55);
 
-      // Lower thin red & white rover markings
       const lowerTop = shaftTop + shaftH * 0.55;
       const lowerSegH = (shaftBottom - lowerTop) / 3;
       for (let i = 0; i < 3; i++) {
@@ -956,7 +958,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.lineWidth = 0.8;
       ctx.strokeRect(-shaftW / 2, shaftTop, shaftW, shaftH);
 
-      // Mounted GNSS Data Collector / Handheld Controller
+      // Mounted GNSS Data Collector
       ctx.save();
       ctx.translate(1.4, -19.5);
       ctx.rotate(-0.35);
@@ -968,13 +970,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillRect(-0.8, -1.9, 3.2, 1.8);
       ctx.restore();
 
-      // Top GNSS Rover Antenna Dome (Saucer Receiver)
+      // GNSS Rover Antenna Dome
       const antY = -POLE_HEIGHT + 5.5;
-      // Dark collar base
       ctx.fillStyle = '#1E293B';
       ctx.fillRect(-2.6, antY - 1.5, 5.2, 2);
 
-      // Saucer receiver body
       ctx.fillStyle = '#FFFFFF';
       ctx.strokeStyle = '#0F172A';
       ctx.lineWidth = 1;
@@ -987,7 +987,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fill();
       ctx.stroke();
 
-      // GNSS receiver cyan accent stripe & RTK green status LED
       ctx.fillStyle = '#0284C7';
       ctx.fillRect(-4.6, antY - 2.3, 9.2, 1.2);
 
@@ -998,7 +997,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
       ctx.restore();
 
-      // Front arm reaching to grip jalon
+      // Front arm reaching to grip GPS pole
       ctx.strokeStyle = '#1E293B';
       ctx.lineWidth = 3.4;
       ctx.lineCap = 'round';
@@ -1093,7 +1092,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillStyle = '#92400E';
       ctx.fillRect(obs.x, midY + 5, obs.width, 3);
 
-      // Mud bubbles
       ctx.fillStyle = '#B45309';
       const bShift = Math.sin(animTime * 4) * 1.5;
       ctx.beginPath();
@@ -1115,6 +1113,80 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillText(obs.label, obs.x + obs.width / 2, bedY + 11);
     };
 
+    const drawManholeShaft = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
+      const yLeft = getTerrainBaseY(distancePx + obs.x);
+      const yRight = getTerrainBaseY(distancePx + obs.x + obs.width);
+      const midY = (yLeft + yRight) / 2;
+      const bedY = midY + obs.height;
+
+      // Concrete manhole shaft walls
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.moveTo(obs.x, yLeft);
+      ctx.lineTo(obs.x + 3, bedY);
+      ctx.lineTo(obs.x + obs.width - 3, bedY);
+      ctx.lineTo(obs.x + obs.width, yRight);
+      ctx.closePath();
+      ctx.fill();
+
+      // Deep dark interior
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(obs.x + 6, midY + 3, obs.width - 12, obs.height - 3);
+
+      // Steel ladder rungs inside shaft
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 1.5;
+      for (let ry = midY + 8; ry < bedY - 3; ry += 7) {
+        ctx.beginPath();
+        ctx.moveTo(obs.x + 11, ry);
+        ctx.lineTo(obs.x + 21, ry);
+        ctx.stroke();
+      }
+
+      // Concrete rim collars
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillRect(obs.x - 3, yLeft - 3, 7, 5);
+      ctx.fillRect(obs.x + obs.width - 4, yRight - 3, 7, 5);
+
+      // Cast-iron manhole lid leaning open on right rim
+      ctx.save();
+      ctx.translate(obs.x + obs.width + 2, yRight);
+      ctx.rotate(-0.45);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-1.5, -14, 3.5, 14);
+      ctx.restore();
+
+      ctx.fillStyle = '#334155';
+      ctx.font = '700 7.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(obs.label, obs.x + obs.width / 2, bedY + 10);
+    };
+
+    const drawStormGrate = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
+      const yLeft = getTerrainBaseY(distancePx + obs.x);
+      const yRight = getTerrainBaseY(distancePx + obs.x + obs.width);
+      const midY = (yLeft + yRight) / 2;
+
+      // Concrete gutter surround
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillRect(obs.x - 2, midY - 1, obs.width + 4, 8);
+
+      // Recessed dark grate frame
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(obs.x + 1, midY, obs.width - 2, 6);
+
+      // Slotted drain bars
+      ctx.fillStyle = '#64748B';
+      for (let gx = obs.x + 4; gx < obs.x + obs.width - 3; gx += 5) {
+        ctx.fillRect(gx, midY + 1, 2.2, 4);
+      }
+
+      ctx.fillStyle = '#DC2626';
+      ctx.font = '700 7.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(obs.label, obs.x + obs.width / 2, midY + 17);
+    };
+
     const drawExcavationTrench = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
       const pitStart = obs.x + 14;
       const pitEnd = obs.x + obs.width;
@@ -1123,7 +1195,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const midY = (yLeft + yRight) / 2;
       const bedY = midY + obs.height;
 
-      // Earth trench cutout
       ctx.fillStyle = '#92400E';
       ctx.beginPath();
       ctx.moveTo(pitStart, yLeft);
@@ -1133,7 +1204,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.closePath();
       ctx.fill();
 
-      // Darker inner trench floor
       ctx.fillStyle = '#451A03';
       ctx.fillRect(pitStart + 6, bedY - 7, pitEnd - pitStart - 12, 7);
 
@@ -1146,7 +1216,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.lineTo(pitEnd, yRight);
       ctx.stroke();
 
-      // Orange/white traffic safety cone on left lip
       const coneX = obs.x + (obs.coneOffset ?? 4);
       const coneY = getTerrainBaseY(distancePx + coneX + 5);
       ctx.fillStyle = '#EA580C';
@@ -1162,7 +1231,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillStyle = '#334155';
       ctx.fillRect(coneX - 1, coneY - 2, 12, 2.2);
 
-      // Right caution post with tape stub
       ctx.fillStyle = '#EA580C';
       ctx.fillRect(pitEnd - 2, yRight - 13, 3, 13);
       ctx.fillStyle = '#EF4444';
@@ -1201,7 +1269,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         ctx.fillRect(gx, gy, 2, 1.5);
       }
 
-      // Asphalt roadway
+      // Asphalt roadway (barrier-free)
       ctx.fillStyle = '#1E293B';
       ctx.beginPath();
       ctx.moveTo(roadStartX, yRoadL);
@@ -1257,32 +1325,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillText('BANKET', roadEndX + banketW / 2, Math.max(yRoadR, yEnd) + 18);
       ctx.fillStyle = '#334155';
       ctx.fillText('ASFALT YOL', (roadStartX + roadEndX) / 2, (yRoadL + yRoadR) / 2 + 21);
-
-      // Center roadwork barrier
-      const barX = obs.x + (obs.roadBarrierOffset ?? (obs.width - 30) / 2);
-      const barW = obs.roadBarrierWidth ?? 30;
-      const barH = obs.roadBarrierHeight ?? 24;
-      const barBaseY = getTerrainBaseY(distancePx + barX + barW / 2) - 7;
-
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(barX + 4, barBaseY - barH + 10, 3, barH - 10);
-      ctx.fillRect(barX + barW - 7, barBaseY - barH + 10, 3, barH - 10);
-
-      const boardY = barBaseY - barH;
-      const boardH = 11;
-      ctx.fillStyle = '#EA580C';
-      ctx.fillRect(barX, boardY, barW, boardH);
-      ctx.fillStyle = '#FFFFFF';
-      const stripeW = barW / 4;
-      ctx.fillRect(barX + stripeW, boardY, stripeW, boardH);
-      ctx.fillRect(barX + stripeW * 3, boardY, stripeW, boardH);
-      ctx.strokeStyle = '#7C2D12';
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(barX, boardY, barW, boardH);
     };
 
     const drawContourRidge = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
       const steps = 22;
+      const isPenalty = obs.impactType === 'penalty';
       const drawCurvePath = (insetX: number, scaleY: number) => {
         const usableW = Math.max(8, obs.width - insetX * 2);
         const startX = obs.x + insetX;
@@ -1301,20 +1348,20 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       };
 
       drawCurvePath(0, 1);
-      ctx.fillStyle = '#D97706';
+      ctx.fillStyle = isPenalty ? '#FBBF24' : '#D97706';
       ctx.fill();
-      ctx.strokeStyle = '#78350F';
+      ctx.strokeStyle = isPenalty ? '#B45309' : '#78350F';
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
       drawCurvePath(obs.width * 0.17, 0.68);
-      ctx.fillStyle = '#F59E0B';
+      ctx.fillStyle = isPenalty ? '#FEF3C7' : '#F59E0B';
       ctx.fill();
-      ctx.strokeStyle = '#92400E';
+      ctx.strokeStyle = isPenalty ? '#D97706' : '#92400E';
       ctx.lineWidth = 1.1;
       ctx.stroke();
 
-      if (obs.height >= 28) {
+      if (!isPenalty && obs.height >= 28) {
         drawCurvePath(obs.width * 0.34, 0.38);
         ctx.fillStyle = '#FEF3C7';
         ctx.fill();
@@ -1324,81 +1371,41 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       }
 
       const midBaseY = getTerrainBaseY(distancePx + obs.x + obs.width / 2);
-      ctx.fillStyle = '#78350F';
-      ctx.font = '700 8px "JetBrains Mono", monospace';
+      ctx.fillStyle = isPenalty ? '#B45309' : '#78350F';
+      ctx.font = '700 7.5px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.fillText(obs.label, obs.x + obs.width / 2, midBaseY + 13);
     };
 
-    const drawBenchmark = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const topInset = w * 0.2;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-
-      ctx.beginPath();
-      ctx.moveTo(x, baseY + 1);
-      ctx.lineTo(x + topInset, baseY - h);
-      ctx.lineTo(x + w - topInset, baseY - h);
-      ctx.lineTo(x + w, baseY + 1);
-      ctx.closePath();
-
-      ctx.fillStyle = '#94A3B8';
-      ctx.fill();
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-
-      ctx.fillStyle = '#F59E0B';
-      ctx.fillRect(x + w / 2 - 4, baseY - h - 2.5, 8, 3);
-
-      ctx.fillStyle = '#1E293B';
-      ctx.font = '700 9px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(obs.label, x + w / 2, baseY - h * 0.32);
-    };
-
-    const drawSurveyTripod = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
+    const drawBoundaryStake = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
       const cx = obs.x + obs.width / 2;
       const baseY = getTerrainBaseY(distancePx + cx);
-      const topY = baseY - obs.height + 10;
+      const w = 5;
+      const h = obs.height;
 
-      // Three splayed tripod legs
-      ctx.strokeStyle = '#D97706';
-      ctx.lineWidth = 2.6;
+      // Red-white boundary stake (sınır kazığı)
+      const segH = h / 3;
+      for (let i = 0; i < 3; i++) {
+        ctx.fillStyle = i % 2 === 0 ? '#DC2626' : '#FFFFFF';
+        ctx.fillRect(cx - w / 2, baseY - h + i * segH, w, segH + 0.3);
+      }
+      ctx.strokeStyle = '#7F1D1D';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx - w / 2, baseY - h, w, h + 1);
+
+      // Pointed top cap
+      ctx.fillStyle = '#DC2626';
       ctx.beginPath();
-      ctx.moveTo(cx - 2, topY + 2);
-      ctx.lineTo(obs.x + 2, baseY + 1);
-      ctx.moveTo(cx + 2, topY + 2);
-      ctx.lineTo(obs.x + obs.width - 2, baseY + 1);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#92400E';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(cx, topY + 2);
-      ctx.lineTo(cx, baseY);
-      ctx.stroke();
-
-      // Tripod mounting plate
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(cx - 6, topY - 1, 12, 4);
-
-      // Total station / level optical head
-      ctx.fillStyle = '#F59E0B';
-      ctx.beginPath();
-      ctx.roundRect(cx - 5.5, topY - 10, 11, 9, 2);
+      ctx.moveTo(cx - w / 2, baseY - h);
+      ctx.lineTo(cx, baseY - h - 3.5);
+      ctx.lineTo(cx + w / 2, baseY - h);
+      ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#78350F';
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
 
-      // Optical lens
-      ctx.fillStyle = '#0EA5E9';
-      ctx.beginPath();
-      ctx.arc(cx - 2, topY - 5.5, 2.3, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = '#DC2626';
+      ctx.font = '700 7.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(obs.label, cx, baseY + 12);
     };
 
     const drawRockOutcrop = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
@@ -1415,20 +1422,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.lineTo(x + w, baseY + 1);
       ctx.closePath();
 
-      ctx.fillStyle = '#64748B';
+      ctx.fillStyle = '#94A3B8';
       ctx.fill();
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Facet highlight
       ctx.beginPath();
       ctx.moveTo(x + w * 0.48, baseY - h);
       ctx.lineTo(x + w * 0.22, baseY - h * 0.72);
       ctx.lineTo(x + w * 0.45, baseY - h * 0.35);
       ctx.closePath();
-      ctx.fillStyle = '#94A3B8';
+      ctx.fillStyle = '#CBD5E1';
       ctx.fill();
+
+      ctx.fillStyle = '#B45309';
+      ctx.font = '700 7.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(obs.label, x + w / 2, baseY + 12);
     };
 
     const drawBushCluster = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
@@ -1456,7 +1467,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         ctx.fill();
       });
 
-      // Leaf highlight specks
       ctx.fillStyle = '#86EFAC';
       ctx.beginPath();
       ctx.arc(x + w * 0.4, baseY - h * 0.62, 2.2, 0, Math.PI * 2);
@@ -1478,25 +1488,23 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const h = obs.height;
       const baseY = getTerrainBaseY(distancePx + x + w / 2);
 
-      ctx.fillStyle = '#78350F';
+      ctx.fillStyle = '#92400E';
       ctx.beginPath();
       ctx.roundRect(x, baseY - h, w, h, h * 0.45);
       ctx.fill();
       ctx.strokeStyle = '#451A03';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
 
-      // Bark lines
-      ctx.strokeStyle = '#92400E';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#B45309';
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.moveTo(x + 12, baseY - h * 0.65);
-      ctx.lineTo(x + w - 10, baseY - h * 0.65);
-      ctx.moveTo(x + 16, baseY - h * 0.32);
-      ctx.lineTo(x + w - 6, baseY - h * 0.32);
+      ctx.moveTo(x + 10, baseY - h * 0.65);
+      ctx.lineTo(x + w - 8, baseY - h * 0.65);
+      ctx.moveTo(x + 13, baseY - h * 0.32);
+      ctx.lineTo(x + w - 5, baseY - h * 0.32);
       ctx.stroke();
 
-      // Cut end ring
       ctx.fillStyle = '#FDE68A';
       ctx.beginPath();
       ctx.ellipse(x + h * 0.42, baseY - h * 0.5, h * 0.32, h * 0.42, 0, 0, Math.PI * 2);
@@ -1504,28 +1512,110 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.strokeStyle = '#78350F';
       ctx.lineWidth = 1;
       ctx.stroke();
+
+      ctx.fillStyle = '#B45309';
+      ctx.font = '700 7.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(obs.label, x + w / 2, baseY + 12);
     };
 
-    const drawFence = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
+    const drawWireFence = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
+      const x = obs.x;
+      const w = obs.width;
+      const h = obs.height;
+      const baseY = getTerrainBaseY(distancePx + x + w / 2);
+      const meshTop = baseY - h + 4;
+      const meshBottom = baseY - 2;
+
+      // Criss-cross diamond wire mesh (Tel örgü)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x + 3, meshTop, w - 6, meshBottom - meshTop);
+      ctx.clip();
+
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = 1;
+      const step = 6;
+      for (let dx = -h; dx < w + h; dx += step) {
+        ctx.beginPath();
+        ctx.moveTo(x + dx, meshTop);
+        ctx.lineTo(x + dx + (meshBottom - meshTop) * 0.6, meshBottom);
+        ctx.moveTo(x + dx, meshBottom);
+        ctx.lineTo(x + dx + (meshBottom - meshTop) * 0.6, meshTop);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Horizontal tension wires
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1.2;
+      [meshTop, (meshTop + meshBottom) / 2, meshBottom].forEach((wy) => {
+        ctx.beginPath();
+        ctx.moveTo(x + 2, wy);
+        ctx.lineTo(x + w - 2, wy);
+        ctx.stroke();
+      });
+
+      // Galvanized steel corner posts
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(x + 1, baseY - h, 3.5, h + 1);
+      ctx.fillRect(x + w - 4.5, baseY - h, 3.5, h + 1);
+
+      // Green post caps
+      ctx.fillStyle = '#15803D';
+      ctx.fillRect(x + 0.5, baseY - h - 2, 4.5, 2.5);
+      ctx.fillRect(x + w - 5, baseY - h - 2, 4.5, 2.5);
+    };
+
+    const drawTransformerCabinet = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
       const x = obs.x;
       const w = obs.width;
       const h = obs.height;
       const baseY = getTerrainBaseY(distancePx + x + w / 2);
 
-      // Horizontal rails
-      ctx.fillStyle = '#B45309';
-      ctx.fillRect(x, baseY - h * 0.78, w, 4.5);
-      ctx.fillRect(x, baseY - h * 0.42, w, 4.5);
+      // Concrete plinth pad
+      ctx.fillStyle = '#64748B';
+      ctx.fillRect(x - 2, baseY - 4, w + 4, 5);
 
-      // Vertical wooden stakes
-      ctx.fillStyle = '#78350F';
-      ctx.fillRect(x + 3, baseY - h, 5, h + 1);
-      ctx.fillRect(x + w - 8, baseY - h, 5, h + 1);
+      // Metal transformer cabinet body
+      ctx.fillStyle = '#CBD5E1';
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(x, baseY - h, w, h - 4);
+      ctx.strokeRect(x, baseY - h, w, h - 4);
 
-      ctx.strokeStyle = '#451A03';
+      // Sloped top rain cap
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(x - 1.5, baseY - h - 2.5, w + 3, 3.5);
+
+      // Louver vents
+      ctx.strokeStyle = '#64748B';
       ctx.lineWidth = 1;
-      ctx.strokeRect(x + 3, baseY - h, 5, h + 1);
-      ctx.strokeRect(x + w - 8, baseY - h, 5, h + 1);
+      for (let vy = baseY - h + 6; vy <= baseY - h + 11; vy += 2.5) {
+        ctx.beginPath();
+        ctx.moveTo(x + 5, vy);
+        ctx.lineTo(x + w - 5, vy);
+        ctx.stroke();
+      }
+
+      // High-voltage yellow hazard triangle
+      const cx = x + w / 2;
+      const ty = baseY - h * 0.44;
+      ctx.fillStyle = '#FACC15';
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, ty - 6.5);
+      ctx.lineTo(cx + 6.5, ty + 4.5);
+      ctx.lineTo(cx - 6.5, ty + 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '700 7px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('⚡', cx, ty + 3);
     };
 
     const drawRetainingWall = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
@@ -1550,7 +1640,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      // Top concrete coping strip
       ctx.strokeStyle = '#E2E8F0';
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -1562,7 +1651,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       }
       ctx.stroke();
 
-      // Vertical masonry joints
       ctx.strokeStyle = '#64748B';
       ctx.lineWidth = 1;
       for (let jx = obs.x + 18; jx < obs.x + obs.width - 10; jx += 18) {
@@ -1574,6 +1662,76 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       }
     };
 
+    const drawExcavator = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number, animTime: number) => {
+      const x = obs.x;
+      const w = obs.width;
+      const baseY = getTerrainBaseY(distancePx + x + w * 0.65);
+      const armLift = Math.sin(animTime * 4) * 3.5;
+
+      // Caterpillar track chassis on right
+      const trackX = x + 24;
+      ctx.fillStyle = '#1E293B';
+      ctx.beginPath();
+      ctx.roundRect(trackX, baseY - 8, 38, 8.5, 4);
+      ctx.fill();
+      ctx.fillStyle = '#64748B';
+      for (let wx = trackX + 6; wx <= trackX + 32; wx += 8.5) {
+        ctx.beginPath();
+        ctx.arc(wx, baseY - 3.8, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Excavator upper house + cab (facing left)
+      ctx.fillStyle = '#EAB308';
+      ctx.strokeStyle = '#854D0E';
+      ctx.lineWidth = 1.3;
+      ctx.fillRect(trackX + 8, baseY - 19, 28, 11);
+      ctx.strokeRect(trackX + 8, baseY - 19, 28, 11);
+
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(trackX + 10, baseY - 28, 14, 10);
+      ctx.strokeRect(trackX + 10, baseY - 28, 14, 10);
+
+      // Cab window
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(trackX + 12, baseY - 26, 8, 6);
+
+      // Articulated boom & stick extending left
+      const pivotX = trackX + 10;
+      const pivotY = baseY - 15;
+      const elbowX = x + 16;
+      const elbowY = baseY - 30 + armLift;
+      const bucketX = x + 5;
+      const bucketY = baseY - 16 + armLift * 1.1;
+
+      ctx.strokeStyle = '#CA8A04';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pivotX, pivotY);
+      ctx.lineTo(elbowX, elbowY);
+      ctx.lineTo(bucketX, bucketY);
+      ctx.stroke();
+
+      // Hydraulic cylinder accent
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pivotX - 1, pivotY + 2);
+      ctx.lineTo((pivotX + elbowX) / 2, (pivotY + elbowY) / 2 + 2);
+      ctx.stroke();
+
+      // Toothed digging bucket
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(bucketX + 4, bucketY - 2);
+      ctx.lineTo(bucketX - 5, bucketY + 4);
+      ctx.lineTo(bucketX + 1, bucketY + 10);
+      ctx.lineTo(bucketX + 7, bucketY + 4);
+      ctx.closePath();
+      ctx.fill();
+    };
+
     const drawPickupTruck = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number, animTime: number) => {
       const x = obs.x;
       const w = obs.width;
@@ -1581,18 +1739,15 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const bounce = Math.sin(animTime * 22) * 0.8;
       const chassisY = baseY - 6 + bounce;
 
-      // Truck bed (right side)
       ctx.fillStyle = '#F8FAFC';
       ctx.strokeStyle = '#1E293B';
       ctx.lineWidth = 1.4;
       ctx.fillRect(x + 22, chassisY - 12, 34, 10);
       ctx.strokeRect(x + 22, chassisY - 12, 34, 10);
 
-      // Orange survey stripe on bed
       ctx.fillStyle = '#F97316';
       ctx.fillRect(x + 24, chassisY - 7, 30, 3);
 
-      // Cab & hood (facing left)
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
       ctx.moveTo(x + 2, chassisY - 2);
@@ -1605,7 +1760,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fill();
       ctx.stroke();
 
-      // Windshield
       ctx.fillStyle = '#38BDF8';
       ctx.beginPath();
       ctx.moveTo(x + 13.5, chassisY - 12.5);
@@ -1615,15 +1769,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.closePath();
       ctx.fill();
 
-      // Roof amber warning beacon
       ctx.fillStyle = Math.floor(animTime * 8) % 2 === 0 ? '#F59E0B' : '#FDE047';
       ctx.fillRect(x + 21, chassisY - 23.5, 6, 3.5);
 
-      // Headlight
       ctx.fillStyle = '#FEF08A';
       ctx.fillRect(x + 1.5, chassisY - 9, 3, 3.5);
 
-      // Wheels
       const wheels = [x + 13, x + 45];
       wheels.forEach((wx) => {
         ctx.fillStyle = '#0F172A';
@@ -1694,69 +1845,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillText(obs.label, cx, droneY - 10);
     };
 
-    const drawOverheadBranch = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const cx = obs.x + obs.width / 2;
-      const localGroundY = getTerrainBaseY(distancePx + cx);
-      const bottomY = localGroundY - (obs.droneHoverHeight ?? 54);
-
-      if (obs.overheadVariant === 'wire') {
-        // Hanging overhead utility line with aviation marker ball
-        ctx.strokeStyle = '#1E293B';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(obs.x, bottomY - 16);
-        ctx.quadraticCurveTo(cx, bottomY, obs.x + obs.width, bottomY - 16);
-        ctx.stroke();
-
-        // Red-orange marker sphere
-        ctx.fillStyle = '#EF4444';
-        ctx.beginPath();
-        ctx.arc(cx, bottomY - 4, 6.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(cx - 5.5, bottomY - 5, 11, 2);
-
-        ctx.fillStyle = '#DC2626';
-        ctx.font = '700 7.5px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(obs.label, cx, bottomY - 15);
-      } else {
-        // Tree trunk stub on right side + overhanging leafy branch
-        const trunkX = obs.x + obs.width - 6;
-        ctx.fillStyle = '#78350F';
-        ctx.fillRect(trunkX, bottomY - 22, 7, localGroundY - (bottomY - 22));
-        ctx.fillStyle = '#451A03';
-        ctx.fillRect(trunkX + 1, bottomY - 18, 2, 16);
-
-        // Branch extending left over the track
-        ctx.strokeStyle = '#78350F';
-        ctx.lineWidth = 5;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(trunkX + 2, bottomY - 12);
-        ctx.quadraticCurveTo(cx, bottomY - 5, obs.x + 8, bottomY - 8);
-        ctx.stroke();
-
-        // Leaf clusters hanging down to bottomY
-        const clusters = [
-          { x: obs.x + 14, y: bottomY - 8, r: 9, c: '#15803D' },
-          { x: obs.x + 30, y: bottomY - 7, r: 10.5, c: '#16A34A' },
-          { x: obs.x + 46, y: bottomY - 10, r: 9.5, c: '#22C55E' },
-        ];
-        clusters.forEach((cl) => {
-          ctx.fillStyle = cl.c;
-          ctx.beginPath();
-          ctx.arc(cl.x, cl.y, cl.r, 0, Math.PI * 2);
-          ctx.fill();
-        });
-
-        ctx.fillStyle = '#14532D';
-        ctx.font = '700 7.5px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(obs.label, cx - 4, bottomY - 21);
-      }
-    };
-
     const renderFrame = () => {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -1811,10 +1899,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.closePath();
       ctx.fill();
 
-      // Ground cuts (creeks, mud pits, excavations, road spans)
+      // Ground cuts (creeks, mud pits, excavations, manholes, road spans)
       const cutRanges: Array<[number, number]> = [];
       sim.features.forEach((f) => {
-        if (f.kind === 'creek' || f.kind === 'road' || f.kind === 'mud') {
+        if (f.kind === 'creek' || f.kind === 'road' || f.kind === 'mud' || f.kind === 'manhole') {
           cutRanges.push([f.x, f.x + f.width]);
         } else if (f.kind === 'excavation') {
           cutRanges.push([f.x + 14, f.x + f.width]);
@@ -1822,7 +1910,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       });
       cutRanges.sort((a, b) => a[0] - b[0]);
 
-      // Continuous solid ground line outside cuts
       ctx.strokeStyle = '#475569';
       ctx.lineWidth = 2;
       let segmentStart = 0;
@@ -1849,7 +1936,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         drawGroundSegment(segmentStart, logicalW);
       }
 
-      // Station ticks on solid ground
+      // Station ticks
       ctx.strokeStyle = '#94A3B8';
       ctx.lineWidth = 1;
       const tickStep = 28;
@@ -1874,6 +1961,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           case 'mud':
             drawMudPit(ctx, f, sim.distancePx, sim.animTime);
             break;
+          case 'manhole':
+            drawManholeShaft(ctx, f, sim.distancePx);
+            break;
+          case 'grate':
+            drawStormGrate(ctx, f, sim.distancePx);
+            break;
           case 'excavation':
             drawExcavationTrench(ctx, f, sim.distancePx);
             break;
@@ -1883,11 +1976,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           case 'ridge':
             drawContourRidge(ctx, f, sim.distancePx);
             break;
-          case 'benchmark':
-            drawBenchmark(ctx, f, sim.distancePx);
-            break;
-          case 'tripod':
-            drawSurveyTripod(ctx, f, sim.distancePx);
+          case 'stake':
+            drawBoundaryStake(ctx, f, sim.distancePx);
             break;
           case 'rock':
             drawRockOutcrop(ctx, f, sim.distancePx);
@@ -1899,19 +1989,22 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             drawFallenLog(ctx, f, sim.distancePx);
             break;
           case 'fence':
-            drawFence(ctx, f, sim.distancePx);
+            drawWireFence(ctx, f, sim.distancePx);
+            break;
+          case 'transformer':
+            drawTransformerCabinet(ctx, f, sim.distancePx);
             break;
           case 'retaining_wall':
             drawRetainingWall(ctx, f, sim.distancePx);
+            break;
+          case 'excavator':
+            drawExcavator(ctx, f, sim.distancePx, sim.animTime);
             break;
           case 'pickup':
             drawPickupTruck(ctx, f, sim.distancePx, sim.animTime);
             break;
           case 'drone':
             drawMappingDrone(ctx, f, sim.distancePx, sim.animTime);
-            break;
-          case 'overhead_branch':
-            drawOverheadBranch(ctx, f, sim.distancePx);
             break;
         }
       });
@@ -1934,7 +2027,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         }
       }
 
-      drawSurveyPole(
+      drawSurveyor(
         ctx,
         POLE_X,
         sim.poleY + bobY,
@@ -1946,8 +2039,28 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         gameStateRef.current === 'PLAYING'
       );
 
+      // Floating -25 penalty feedback
+      if (sim.floatingPenalty && sim.floatingPenalty.timer > 0) {
+        const fp = sim.floatingPenalty;
+        const progress = 1 - fp.timer / 1.15;
+        const drawY = fp.y - progress * 24;
+        const alpha = Math.min(1, fp.timer * 2.2);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = '900 14px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 3.5;
+        ctx.strokeText(fp.text, fp.x, drawY);
+        ctx.fillStyle = '#DC2626';
+        ctx.fillText(fp.text, fp.x, drawY);
+        ctx.restore();
+      }
+
       ctx.restore();
     };
+
+    const distancePxAtCenter = (distancePx: number, f: TerrainFeature) => distancePx + f.x + f.width / 2;
 
     const tick = (now: number) => {
       const dt = Math.min(0.04, Math.max(0.001, (now - lastTime) / 1000));
@@ -1967,16 +2080,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             setPhaseNotice(null);
           }
         }
+        if (sim.floatingPenalty) {
+          sim.floatingPenalty.timer = Math.max(0, sim.floatingPenalty.timer - dt);
+          if (sim.floatingPenalty.timer === 0) {
+            sim.floatingPenalty = null;
+          }
+        }
 
-        // 4-tier smooth & gentle progressive speed curve
-        if (sim.score < TIER_MEDIUM_SCORE) {
-          sim.speed = 158 + (sim.score / TIER_MEDIUM_SCORE) * 22;
-        } else if (sim.score < TIER_HARD_SCORE) {
-          sim.speed = 180 + ((sim.score - TIER_MEDIUM_SCORE) / 250) * 35;
-        } else if (sim.score < TIER_EXPERT_SCORE) {
-          sim.speed = 215 + ((sim.score - TIER_HARD_SCORE) / 500) * 45;
+        const worldMeters = Math.floor(sim.distancePx / PX_PER_METER);
+
+        // Smooth 4-tier speed curve based on physical progression
+        if (worldMeters < TIER_MEDIUM_SCORE) {
+          sim.speed = 158 + (worldMeters / TIER_MEDIUM_SCORE) * 22;
+        } else if (worldMeters < TIER_HARD_SCORE) {
+          sim.speed = 180 + ((worldMeters - TIER_MEDIUM_SCORE) / 250) * 35;
+        } else if (worldMeters < TIER_EXPERT_SCORE) {
+          sim.speed = 215 + ((worldMeters - TIER_HARD_SCORE) / 500) * 45;
         } else {
-          sim.speed = Math.min(315, 260 + (sim.score - TIER_EXPERT_SCORE) * 0.045);
+          sim.speed = Math.min(315, 260 + (worldMeters - TIER_EXPERT_SCORE) * 0.045);
         }
 
         const dx = sim.speed * dt;
@@ -1984,50 +2105,50 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         sim.groundScroll += dx;
         sim.runPhase += dt * (9.0 + (sim.speed - 158) * 0.025);
 
-        const nextScore = Math.floor(sim.distancePx / PX_PER_METER);
+        const nextWorldMeters = Math.floor(sim.distancePx / PX_PER_METER);
+        const nextScore = Math.max(0, nextWorldMeters - sim.penaltyPoints);
         const poleBaseGroundY = getTerrainBaseY(sim.distancePx + POLE_X);
 
         if (nextScore !== sim.score) {
           sim.score = nextScore;
           setDistance(nextScore);
-
-          // Spare lives & phase transitions at 250m, 500m, 1000m
-          if (nextScore >= TIER_EXPERT_SCORE && sim.grantedLifeTier < 1000) {
-            sim.grantedLifeTier = 1000;
-            sim.spareLives = Math.max(sim.spareLives, 3);
-            setSpareLives(sim.spareLives);
-            sim.noticeTimer = 2.0;
-            setPhaseNotice(t('Uzman Parkur · 3 Yedek Can'));
-            playTone('milestone');
-          } else if (nextScore >= TIER_HARD_SCORE && sim.grantedLifeTier < 500) {
-            sim.grantedLifeTier = 500;
-            sim.spareLives = Math.max(sim.spareLives, 2);
-            setSpareLives(sim.spareLives);
-            sim.noticeTimer = 2.0;
-            setPhaseNotice(t('İleri Parkur · 2 Yedek Can'));
-            playTone('milestone');
-          } else if (nextScore >= TIER_MEDIUM_SCORE && sim.grantedLifeTier < 250) {
-            sim.grantedLifeTier = 250;
-            sim.spareLives = Math.max(sim.spareLives, 1);
-            setSpareLives(sim.spareLives);
-            sim.noticeTimer = 2.0;
-            setPhaseNotice(t('Orta Parkur · +1 Yedek Can'));
-            playTone('milestone');
-          } else {
-            const milestone = Math.floor(nextScore / 100);
-            if (milestone > sim.lastMilestone && nextScore > 0) {
-              sim.lastMilestone = milestone;
-              playTone('milestone');
-            }
-          }
-          sim.lastMilestone = Math.floor(nextScore / 100);
         }
+
+        // Spare lives & tier transitions unlock monotonically based on world progression
+        if (nextWorldMeters >= TIER_EXPERT_SCORE && sim.grantedLifeTier < 1000) {
+          sim.grantedLifeTier = 1000;
+          sim.spareLives = Math.max(sim.spareLives, 3);
+          setSpareLives(sim.spareLives);
+          sim.noticeTimer = 2.0;
+          setPhaseNotice(t('Uzman Parkur · 3 Yedek Can'));
+          playTone('milestone');
+        } else if (nextWorldMeters >= TIER_HARD_SCORE && sim.grantedLifeTier < 500) {
+          sim.grantedLifeTier = 500;
+          sim.spareLives = Math.max(sim.spareLives, 2);
+          setSpareLives(sim.spareLives);
+          sim.noticeTimer = 2.0;
+          setPhaseNotice(t('İleri Parkur · 2 Yedek Can'));
+          playTone('milestone');
+        } else if (nextWorldMeters >= TIER_MEDIUM_SCORE && sim.grantedLifeTier < 250) {
+          sim.grantedLifeTier = 250;
+          sim.spareLives = Math.max(sim.spareLives, 1);
+          setSpareLives(sim.spareLives);
+          sim.noticeTimer = 2.0;
+          setPhaseNotice(t('Orta Parkur · +1 Yedek Can'));
+          playTone('milestone');
+        } else {
+          const milestone = Math.floor(nextScore / 100);
+          if (milestone > sim.lastMilestone && nextScore > 0) {
+            sim.lastMilestone = milestone;
+            playTone('milestone');
+          }
+        }
+        sim.lastMilestone = Math.max(sim.lastMilestone, Math.floor(nextScore / 100));
 
         if (sim.jumpBufferTimer > 0) {
           sim.jumpBufferTimer = Math.max(0, sim.jumpBufferTimer - dt);
         }
 
-        // Scroll features (pickups and drones move slightly faster)
         for (let i = 0; i < sim.features.length; i++) {
           const f = sim.features[i];
           if (f.kind === 'pickup') {
@@ -2096,34 +2217,46 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           }
         }
 
-        // Collision checks (skipped while invulnerable)
-        let crashed: CrashReason | null = null;
+        // Collision checks (skipped during invulnerability)
+        let hitImpact: 'penalty' | 'life' | null = null;
+        let hitReason: CrashReason = 'obstacle';
+
         if (sim.invulnerableTimer <= 0) {
           const poleLeft = POLE_X - POLE_HALF_W + 1.5;
           const poleRight = POLE_X + POLE_HALF_W - 1.5;
           const poleFootY = sim.poleY - 2;
           const poleHeadY = sim.poleY - POLE_HEIGHT + 3;
 
-          // 1. Falling into pit hazards (creek, mud, excavation)
-          if (support.groundY === null && sim.poleY >= poleBaseGroundY + 9) {
+          // 1. Falling into pit hazards
+          if (support.groundY === null && sim.poleY >= poleBaseGroundY + 8) {
             for (const f of sim.features) {
               if (POLE_X >= f.x && POLE_X <= f.x + f.width) {
                 if (f.kind === 'mud') {
-                  crashed = 'mud';
+                  hitImpact = 'penalty';
+                  break;
+                }
+                if (f.kind === 'manhole') {
+                  hitImpact = 'life';
+                  hitReason = 'manhole';
                   break;
                 }
                 if (f.kind === 'excavation') {
-                  crashed = 'excavation';
+                  hitImpact = 'life';
+                  hitReason = 'excavation';
                   break;
                 }
               }
             }
-            if (!crashed) crashed = 'water';
+            if (!hitImpact) {
+              hitImpact = 'life';
+              hitReason = 'water';
+            }
           }
 
           // 2. Surface & aerial feature collisions
-          if (!crashed) {
+          if (!hitImpact) {
             for (const f of sim.features) {
+              if (f.impactType === 'none') continue;
               if (poleRight < f.x + 2 || poleLeft > f.x + f.width - 2) continue;
 
               if (f.kind === 'ridge') {
@@ -2137,78 +2270,81 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   const localY = getTerrainBaseY(sim.distancePx + sx);
                   const surfaceY = localY - getRidgeHeightAtRatio(tRatio, f.height, f.plateauRatio) + 3;
                   if (poleFootY > surfaceY) {
-                    crashed = 'obstacle';
+                    hitImpact = f.impactType;
+                    hitReason = 'obstacle';
                     break;
                   }
                 }
-              } else if (f.kind === 'benchmark' || f.kind === 'tripod') {
-                const slopeFrac = f.kind === 'tripod' ? 0.3 : 0.2;
-                const sampleXs = [
-                  Math.max(f.x, Math.min(f.x + f.width, poleLeft)),
-                  Math.max(f.x, Math.min(f.x + f.width, POLE_X)),
-                  Math.max(f.x, Math.min(f.x + f.width, poleRight)),
-                ];
-                for (const sx of sampleXs) {
-                  const tRatio = (sx - f.x) / f.width;
-                  const localY = getTerrainBaseY(sim.distancePx + f.x + f.width / 2);
-                  const surfaceY = localY - getTrapezoidHeightAtRatio(tRatio, f.height, slopeFrac) + 3;
-                  if (poleFootY > surfaceY) {
-                    crashed = f.kind === 'tripod' ? 'tripod' : 'obstacle';
-                    break;
-                  }
+              } else if (f.kind === 'stake') {
+                const cx = f.x + f.width / 2;
+                const localY = getTerrainBaseY(sim.distancePx + cx);
+                if (poleRight >= cx - 3 && poleLeft <= cx + 3 && poleFootY > localY - f.height + 3) {
+                  hitImpact = 'penalty';
+                }
+              } else if (f.kind === 'grate') {
+                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
+                if (poleFootY >= localY - 3) {
+                  hitImpact = 'penalty';
+                }
+              } else if (f.kind === 'rock') {
+                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
+                const tRatio = Math.max(0, Math.min(1, (POLE_X - f.x) / f.width));
+                const surfaceY = localY - getTrapezoidHeightAtRatio(tRatio, f.height, 0.35) + 3;
+                if (poleFootY > surfaceY) {
+                  hitImpact = 'penalty';
+                }
+              } else if (f.kind === 'log') {
+                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
+                if (poleFootY > localY - f.height + 3) {
+                  hitImpact = 'penalty';
                 }
               } else if (f.kind === 'excavation') {
                 const coneX = f.x + (f.coneOffset ?? 4);
                 if (poleRight >= coneX + 1 && poleLeft <= coneX + 9) {
                   const coneBaseY = getTerrainBaseY(sim.distancePx + coneX + 5);
                   if (poleFootY > coneBaseY - 12) {
-                    crashed = 'excavation';
+                    hitImpact = 'life';
+                    hitReason = 'excavation';
                   }
                 }
-              } else if (f.kind === 'rock') {
-                const localY = getTerrainBaseY(sim.distancePx + f.x + f.width / 2);
-                const tRatio = Math.max(0, Math.min(1, (POLE_X - f.x) / f.width));
-                const surfaceY = localY - getTrapezoidHeightAtRatio(tRatio, f.height, 0.35) + 3;
-                if (poleFootY > surfaceY) {
-                  crashed = 'rock';
-                }
               } else if (f.kind === 'bush') {
-                const localY = getTerrainBaseY(distancePxAtPole(sim.distancePx, f));
+                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
                 const tRatio = Math.max(0, Math.min(1, (POLE_X - f.x) / f.width));
                 const surfaceY = localY - getRidgeHeightAtRatio(tRatio, f.height, 0.3) + 3;
                 if (poleFootY > surfaceY) {
-                  crashed = 'bush';
-                }
-              } else if (f.kind === 'log') {
-                const localY = getTerrainBaseY(distancePxAtPole(sim.distancePx, f));
-                if (poleFootY > localY - f.height + 3) {
-                  crashed = 'log';
+                  hitImpact = 'life';
+                  hitReason = 'bush';
                 }
               } else if (f.kind === 'fence') {
-                const localY = getTerrainBaseY(distancePxAtPole(sim.distancePx, f));
+                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
                 if (poleFootY > localY - f.height + 3) {
-                  crashed = 'fence';
+                  hitImpact = 'life';
+                  hitReason = 'fence';
+                }
+              } else if (f.kind === 'transformer') {
+                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
+                if (poleFootY > localY - f.height + 3) {
+                  hitImpact = 'life';
+                  hitReason = 'transformer';
                 }
               } else if (f.kind === 'retaining_wall') {
                 const localY = getTerrainBaseY(sim.distancePx + POLE_X);
                 const wallTopY = localY - f.height;
                 if (poleFootY > wallTopY + 7) {
-                  crashed = 'wall';
+                  hitImpact = 'life';
+                  hitReason = 'wall';
+                }
+              } else if (f.kind === 'excavator') {
+                const localY = getTerrainBaseY(sim.distancePx + f.x + f.width * 0.65);
+                if (poleFootY > localY - f.height + 4) {
+                  hitImpact = 'life';
+                  hitReason = 'excavator';
                 }
               } else if (f.kind === 'pickup') {
-                const localY = getTerrainBaseY(distancePxAtPole(sim.distancePx, f));
+                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
                 if (poleFootY > localY - f.height + 4) {
-                  crashed = 'pickup';
-                }
-              } else if (f.kind === 'road') {
-                const barX = f.x + (f.roadBarrierOffset ?? (f.width - 30) / 2);
-                const barW = f.roadBarrierWidth ?? 30;
-                const barH = f.roadBarrierHeight ?? 24;
-                if (poleRight >= barX + 2 && poleLeft <= barX + barW - 2) {
-                  const barBaseY = getTerrainBaseY(sim.distancePx + barX + barW / 2) - 7;
-                  if (poleFootY > barBaseY - barH + 3) {
-                    crashed = 'road';
-                  }
+                  hitImpact = 'life';
+                  hitReason = 'pickup';
                 }
               } else if (f.kind === 'drone') {
                 const cx = f.x + f.width / 2;
@@ -2218,24 +2354,35 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 const droneTop = droneCenterY - 6;
                 const droneBottom = droneCenterY + 6;
                 if (poleRight >= cx - 12 && poleLeft <= cx + 12 && poleFootY > droneTop && poleHeadY < droneBottom) {
-                  crashed = 'drone';
-                }
-              } else if (f.kind === 'overhead_branch') {
-                const cx = f.x + f.width / 2;
-                const localGroundY = getTerrainBaseY(sim.distancePx + cx);
-                const bottomY = localGroundY - (f.droneHoverHeight ?? 54);
-                const topY = bottomY - 22;
-                if (poleRight >= f.x + 6 && poleLeft <= f.x + f.width - 6 && poleHeadY < bottomY && poleFootY > topY) {
-                  crashed = 'overhead';
+                  hitImpact = 'life';
+                  hitReason = 'drone';
                 }
               }
 
-              if (crashed) break;
+              if (hitImpact) break;
             }
           }
         }
 
-        if (crashed) {
+        if (hitImpact === 'penalty') {
+          sim.penaltyPoints += PENALTY_DEDUCTION;
+          const penalizedScore = Math.max(0, Math.floor(sim.distancePx / PX_PER_METER) - sim.penaltyPoints);
+          sim.score = penalizedScore;
+          setDistance(penalizedScore);
+          sim.invulnerableTimer = 1.1;
+          sim.poleVy = 0;
+          if (sim.poleY > poleBaseGroundY) {
+            sim.poleY = poleBaseGroundY;
+            sim.isGrounded = true;
+          }
+          sim.floatingPenalty = {
+            text: `-${PENALTY_DEDUCTION}`,
+            x: POLE_X + 6,
+            y: Math.min(sim.poleY, poleBaseGroundY) - POLE_HEIGHT - 6,
+            timer: 1.15,
+          };
+          playTone('penalty');
+        } else if (hitImpact === 'life') {
           if (sim.spareLives > 0) {
             sim.spareLives -= 1;
             setSpareLives(sim.spareLives);
@@ -2251,9 +2398,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           } else {
             sim.isHolding = false;
             gameStateRef.current = 'GAME_OVER';
-            setCrashReason(crashed);
+            setCrashReason(hitReason);
             setGameState('GAME_OVER');
-            playTone(crashed === 'water' || crashed === 'mud' ? 'splash' : 'crash');
+            playTone(hitReason === 'water' || hitReason === 'manhole' ? 'splash' : 'crash');
 
             if (sim.score > highScoreRef.current) {
               highScoreRef.current = sim.score;
@@ -2269,8 +2416,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       rafId = requestAnimationFrame(tick);
     };
 
-    const distancePxAtPole = (distancePx: number, f: TerrainFeature) => distancePx + f.x + f.width / 2;
-
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [isOpen, playTone, spawnNextFeature, t]);
@@ -2281,28 +2426,22 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     switch (reason) {
       case 'water':
         return t('Dereye Düştün');
-      case 'mud':
-        return t('Çamura Saplandın');
       case 'excavation':
         return t('Kazı Çukuruna Düştün');
+      case 'manhole':
+        return t('Rögara Düştün');
+      case 'transformer':
+        return t('Trafoya Çarptın');
+      case 'excavator':
+        return t('Ekskavatöre Çarptın');
       case 'drone':
         return t('Drona Çarptın');
-      case 'road':
-        return t('Yol Engeline Takıldın');
-      case 'tripod':
-        return t('Sehpaya Çarptın');
       case 'pickup':
         return t('Araca Çarptın');
-      case 'overhead':
-        return t('Üst Engele Çarptın');
-      case 'rock':
-        return t('Kayaya Çarptın');
       case 'bush':
         return t('Çalıya Takıldın');
-      case 'log':
-        return t('Kütüğe Takıldın');
       case 'fence':
-        return t('Çite Takıldın');
+        return t('Tel Çite Takıldın');
       case 'wall':
         return t('Duvara Çarptın');
       default:
@@ -2387,7 +2526,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             </div>
           )}
 
-          {/* Non-blocking Stage & Life Notification Banner (top-left so it never overlaps spare lives) */}
+          {/* Non-blocking Stage & Life Notification Banner */}
           {gameState === 'PLAYING' && phaseNotice && (
             <div className="absolute top-3 left-3 z-10 max-w-[calc(100%-96px)] truncate px-3 py-1 bg-slate-900/85 text-white text-[11px] font-bold rounded-lg shadow-md whitespace-nowrap pointer-events-none animate-in fade-in duration-150">
               {phaseNotice}
