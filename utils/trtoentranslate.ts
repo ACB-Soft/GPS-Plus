@@ -964,6 +964,7 @@ export const trToEnMap: Record<string, string> = {
   "Fotoğraflar ZIP olarak indirilirken bir hata oluştu.": "An error occurred while downloading photos as ZIP.",
   "Arazi Koşusu": "Terrain Runner",
   "Rekor": "Best",
+  "Yedek Can": "Lives",
   "Başla": "Start",
   "Tekrar Oyna": "Play Again",
   "Yeni Rekor!": "New Best!",
@@ -971,9 +972,23 @@ export const trToEnMap: Record<string, string> = {
   "Dereye Düştün": "Fell in Creek",
   "Drona Çarptın": "Hit a Drone",
   "Yol Engeline Takıldın": "Hit Road Barrier",
+  "Çamura Saplandın": "Stuck in Mud Pit",
+  "Kazı Çukuruna Düştün": "Fell in Trench",
+  "Sehpaya Çarptın": "Hit Survey Tripod",
+  "Araca Çarptın": "Hit Field Truck",
+  "Üst Engele Çarptın": "Hit Overhead Hazard",
+  "Kayaya Çarptın": "Hit Rock Outcrop",
+  "Çalıya Takıldın": "Caught in Brush",
+  "Kütüğe Takıldın": "Tripped on Log",
+  "Çite Takıldın": "Hit Fence",
+  "Duvara Çarptın": "Hit Retaining Wall",
+  "Orta Parkur · +1 Yedek Can": "Medium Tier · +1 Spare Life",
+  "İleri Parkur · 2 Yedek Can": "Hard Tier · 2 Spare Lives",
+  "Uzman Parkur · 3 Yedek Can": "Expert Tier · 3 Spare Lives",
+  "Yedek Can Kullanıldı!": "Spare Life Used!",
   "Sesi Aç": "Unmute",
   "Sesi Kapat": "Mute",
-  "Eşyükselti tepeleri, dere yatakları, yol geçişleri ve harita dronlarını aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.": "Cross contour hills, creeks, road crossings, and mapping drones. Tap to hop, hold briefly to jump farther."
+  "Eşyükselti tepeleri, dere yatakları, yol geçişleri ve saha engellerini aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.": "Cross contour hills, creeks, road works, and field hazards. Tap to hop, hold briefly to jump farther."
 };
 
 /**
