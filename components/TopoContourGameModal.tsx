@@ -85,7 +85,6 @@ const HOLD_FALL_GRAVITY = 1260;
 const NORMAL_FALL_GRAVITY = 1820;
 
 const HIGH_SCORE_KEY = 'topo_contour_game_best_distance';
-const MUTED_KEY = 'topo_contour_game_muted';
 
 const getTerrainBaseY = (worldX: number): number => {
   if (worldX <= ROLLING_START_WORLD_X) {
@@ -133,14 +132,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   });
   const [isNewRecord, setIsNewRecord] = useState(false);
   const [crashReason, setCrashReason] = useState<CrashReason>('obstacle');
-  const [isMuted, setIsMuted] = useState<boolean>(() => safeStorage.getItem(MUTED_KEY) === 'true');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
   const logicalWRef = useRef<number>(DEFAULT_LOGICAL_W);
 
   const gameStateRef = useRef<GameState>('TITLE_MENU');
-  const isMutedRef = useRef<boolean>(isMuted);
   const highScoreRef = useRef<number>(highScore);
 
   const simRef = useRef({
@@ -169,88 +165,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   });
 
   useEffect(() => {
-    isMutedRef.current = isMuted;
-  }, [isMuted]);
-
-  useEffect(() => {
     highScoreRef.current = highScore;
   }, [highScore]);
-
-  const ensureAudioContext = useCallback(() => {
-    if (isMutedRef.current || typeof window === 'undefined') return null;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!audioCtxRef.current) {
-      audioCtxRef.current = new AudioCtx();
-    }
-    if (audioCtxRef.current.state === 'suspended') {
-      audioCtxRef.current.resume().catch(() => {});
-    }
-    return audioCtxRef.current;
-  }, []);
-
-  const playTone = useCallback((type: 'jump' | 'milestone' | 'crash' | 'splash' | 'rescue' | 'penalty') => {
-    if (isMutedRef.current) return;
-    const ctx = ensureAudioContext();
-    if (!ctx) return;
-
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    if (type === 'jump') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(360, now);
-      osc.frequency.exponentialRampToValueAtTime(620, now + 0.08);
-      gain.gain.setValueAtTime(0.075, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-      osc.start(now);
-      osc.stop(now + 0.11);
-    } else if (type === 'milestone') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(587.33, now);
-      osc.frequency.setValueAtTime(880, now + 0.07);
-      gain.gain.setValueAtTime(0.07, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.start(now);
-      osc.stop(now + 0.23);
-    } else if (type === 'rescue') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(392, now);
-      osc.frequency.setValueAtTime(523.25, now + 0.07);
-      osc.frequency.setValueAtTime(659.25, now + 0.14);
-      gain.gain.setValueAtTime(0.085, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-      osc.start(now);
-      osc.stop(now + 0.27);
-    } else if (type === 'penalty') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(280, now);
-      osc.frequency.exponentialRampToValueAtTime(165, now + 0.14);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.start(now);
-      osc.stop(now + 0.17);
-    } else if (type === 'splash') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(320, now);
-      osc.frequency.exponentialRampToValueAtTime(110, now + 0.18);
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-      osc.start(now);
-      osc.stop(now + 0.21);
-    } else {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(190, now);
-      osc.frequency.exponentialRampToValueAtTime(75, now + 0.18);
-      gain.gain.setValueAtTime(0.085, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-      osc.start(now);
-      osc.stop(now + 0.21);
-    }
-  }, [ensureAudioContext]);
 
   const spawnNextFeature = useCallback((startFromX: number) => {
     const sim = simRef.current;
@@ -469,7 +385,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       case 'bush': {
         sim.features.push({
           kind: 'bush',
-          impactType: 'life',
+          impactType: 'penalty',
           x: baseX,
           width: 58 + Math.random() * 26,
           height: 20 + Math.random() * 5,
@@ -620,23 +536,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       sim.poleVy = JUMP_INITIAL_VY;
       sim.holdTimer = 0;
       sim.jumpBufferTimer = 0;
-      playTone('jump');
     } else {
       sim.jumpBufferTimer = 0.095;
     }
-  }, [playTone, resetAndStartGame]);
+  }, [resetAndStartGame]);
 
   const releaseHoldJump = useCallback(() => {
     simRef.current.isHolding = false;
   }, []);
-
-  const toggleMute = () => {
-    setIsMuted((prev) => {
-      const next = !prev;
-      safeStorage.setItem(MUTED_KEY, String(next));
-      return next;
-    });
-  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -667,15 +574,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       { kind: 'manhole', impactType: 'life', x: 288, width: 48, height: 74, plateauRatio: 0, label: 'Açık Rögar' },
     ];
   }, [isOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (audioCtxRef.current) {
-        audioCtxRef.current.close().catch(() => {});
-        audioCtxRef.current = null;
-      }
-    };
-  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1420,7 +1318,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.lineTo(x + w - 2, baseY);
       ctx.stroke();
 
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, false);
+      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, true);
     };
 
     const drawFallenLog = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
@@ -2027,27 +1925,18 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           setSpareLives(sim.spareLives);
           sim.noticeTimer = 2.0;
           setPhaseNotice(t('Uzman Parkur · 3 Yedek Can'));
-          playTone('milestone');
         } else if (nextWorldMeters >= TIER_HARD_SCORE && sim.grantedLifeTier < 500) {
           sim.grantedLifeTier = 500;
           sim.spareLives = Math.max(sim.spareLives, 2);
           setSpareLives(sim.spareLives);
           sim.noticeTimer = 2.0;
           setPhaseNotice(t('İleri Parkur · 2 Yedek Can'));
-          playTone('milestone');
         } else if (nextWorldMeters >= TIER_MEDIUM_SCORE && sim.grantedLifeTier < 250) {
           sim.grantedLifeTier = 250;
           sim.spareLives = Math.max(sim.spareLives, 1);
           setSpareLives(sim.spareLives);
           sim.noticeTimer = 2.0;
           setPhaseNotice(t('Orta Parkur · +1 Yedek Can'));
-          playTone('milestone');
-        } else {
-          const milestone = Math.floor(nextScore / 100);
-          if (milestone > sim.lastMilestone && nextScore > 0) {
-            sim.lastMilestone = milestone;
-            playTone('milestone');
-          }
         }
         sim.lastMilestone = Math.max(sim.lastMilestone, Math.floor(nextScore / 100));
 
@@ -2118,7 +2007,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               sim.poleVy = JUMP_INITIAL_VY;
               sim.holdTimer = 0;
               sim.jumpBufferTimer = 0;
-              playTone('jump');
             }
           }
         }
@@ -2224,8 +2112,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 const tRatio = Math.max(0, Math.min(1, (POLE_X - f.x) / f.width));
                 const surfaceY = localY - getRidgeHeightAtRatio(tRatio, f.height, 0.3) + 3;
                 if (poleFootY > surfaceY) {
-                  hitImpact = 'life';
-                  hitReason = 'bush';
+                  hitImpact = 'penalty';
                 }
               } else if (f.kind === 'transformer') {
                 const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
@@ -2287,7 +2174,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             y: Math.min(sim.poleY, poleBaseGroundY) - POLE_HEIGHT - 6,
             timer: 1.15,
           };
-          playTone('penalty');
         } else if (hitImpact === 'life') {
           if (sim.spareLives > 0) {
             sim.spareLives -= 1;
@@ -2300,13 +2186,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             }
             sim.noticeTimer = 1.6;
             setPhaseNotice(t('Yedek Can Kullanıldı!'));
-            playTone('rescue');
           } else {
             sim.isHolding = false;
             gameStateRef.current = 'GAME_OVER';
             setCrashReason(hitReason);
             setGameState('GAME_OVER');
-            playTone(hitReason === 'water' || hitReason === 'manhole' ? 'splash' : 'crash');
 
             if (sim.score > highScoreRef.current) {
               highScoreRef.current = sim.score;
@@ -2324,7 +2208,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isOpen, playTone, spawnNextFeature, t]);
+  }, [isOpen, spawnNextFeature, t]);
 
   if (!isOpen) return null;
 
@@ -2379,15 +2263,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={toggleMute}
-              className="w-10 h-10 rounded-xl bg-slate-700/80 hover:bg-slate-700 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
-              title={isMuted ? t('Sesi Aç') : t('Sesi Kapat')}
-              aria-label={isMuted ? t('Sesi Aç') : t('Sesi Kapat')}
-            >
-              <i className={`fas ${isMuted ? 'fa-volume-xmark' : 'fa-volume-high'} text-sm`}></i>
-            </button>
             <button
               type="button"
               onClick={onClose}
