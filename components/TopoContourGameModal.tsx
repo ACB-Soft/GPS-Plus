@@ -85,6 +85,9 @@ const RELEASE_ASCENT_GRAVITY = 1950;
 const HOLD_FALL_GRAVITY = 1260;
 const NORMAL_FALL_GRAVITY = 1820;
 
+const getAirPaceScale = (speed: number): number =>
+  1 + Math.min(0.48, Math.max(0, (speed - 260) * 0.00145));
+
 const HIGH_SCORE_KEY = 'topo_contour_game_best_distance';
 
 const getTerrainBaseY = (worldX: number): number => {
@@ -185,11 +188,33 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             ? 2
             : 1;
 
-    // Non-uniform spacing between terrain features
-    const allBuckets: GapBucket[] = tier === 1 ? ['medium', 'wide'] : ['tight', 'medium', 'wide'];
-    const bucketCandidates = allBuckets.filter((b) => b !== sim.lastGapBucket);
-    const chosenBucket = bucketCandidates[Math.floor(Math.random() * bucketCandidates.length)];
+    const isTurbo = sim.peakScore >= TIER_TURBO_SCORE || predictedWorldMeters >= TIER_TURBO_SCORE;
+
+    // Non-uniform spacing between terrain features; progressively tighten cadence after 3000 points
+    let chosenBucket: GapBucket;
+    if (tier === 1) {
+      const candidates: GapBucket[] = ['medium', 'wide'].filter((b) => b !== sim.lastGapBucket) as GapBucket[];
+      chosenBucket = candidates[Math.floor(Math.random() * candidates.length)];
+    } else if (isTurbo) {
+      const r = Math.random();
+      const weighted: GapBucket = r < 0.45 ? 'tight' : r < 0.9 ? 'medium' : 'wide';
+      chosenBucket =
+        weighted === sim.lastGapBucket
+          ? sim.lastGapBucket === 'tight'
+            ? 'medium'
+            : 'tight'
+          : weighted;
+    } else {
+      const candidates: GapBucket[] = (['tight', 'medium', 'wide'] as GapBucket[]).filter(
+        (b) => b !== sim.lastGapBucket
+      );
+      chosenBucket = candidates[Math.floor(Math.random() * candidates.length)];
+    }
     sim.lastGapBucket = chosenBucket;
+
+    const expertBlend = Math.min(1, Math.max(0, (predictedWorldMeters - TIER_EXPERT_SCORE) / 2000));
+    const turboProgress = Math.min(1, Math.max(0, (speed - 315) / 260));
+    const reactionSec = isTurbo ? 0.36 - turboProgress * 0.11 : 0.44 - expertBlend * 0.08;
 
     const minSafeGap =
       tier === 1
@@ -198,15 +223,27 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           ? Math.max(122, speed * 0.54)
           : tier === 3
             ? Math.max(116, speed * 0.46)
-            : Math.max(114, speed * (speed > 340 ? 0.48 : 0.44));
+            : Math.max(106, speed * reactionSec);
 
     let gap = minSafeGap;
     if (chosenBucket === 'tight') {
-      gap = minSafeGap + Math.random() * 28;
+      gap = minSafeGap + Math.random() * (isTurbo ? 16 : 28);
     } else if (chosenBucket === 'medium') {
-      gap = minSafeGap + (tier === 1 ? 45 + Math.random() * 65 : 58 + Math.random() * 64);
+      gap =
+        minSafeGap +
+        (tier === 1
+          ? 45 + Math.random() * 65
+          : isTurbo
+            ? 24 + Math.random() * 34
+            : 58 + Math.random() * 64);
     } else {
-      gap = minSafeGap + (tier === 1 ? 120 + Math.random() * 95 : 148 + Math.random() * 105);
+      gap =
+        minSafeGap +
+        (tier === 1
+          ? 120 + Math.random() * 95
+          : isTurbo
+            ? 68 + Math.random() * 52
+            : 148 + Math.random() * 105);
     }
 
     let baseX = startFromX + gap;
@@ -258,7 +295,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     sim.lastFeatureKind = chosenKind;
 
     if (chosenKind === 'pickup' || chosenKind === 'drone') {
-      baseX += 46;
+      baseX += isTurbo ? 26 : 46;
     }
 
     switch (chosenKind) {
@@ -538,7 +575,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     sim.isHolding = true;
     if (sim.isGrounded) {
       sim.isGrounded = false;
-      sim.poleVy = JUMP_INITIAL_VY;
+      sim.poleVy = JUMP_INITIAL_VY * getAirPaceScale(sim.speed);
       sim.holdTimer = 0;
       sim.jumpBufferTimer = 0;
     } else {
@@ -1995,18 +2032,22 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         }
 
         if (!sim.isGrounded) {
+          const airPaceScale = getAirPaceScale(sim.speed);
+          const gravScale = airPaceScale * airPaceScale;
+          const maxHold = MAX_HOLD_TIME / airPaceScale;
+
           if (sim.poleVy < 0) {
-            if (sim.isHolding && sim.holdTimer < MAX_HOLD_TIME) {
+            if (sim.isHolding && sim.holdTimer < maxHold) {
               sim.holdTimer += dt;
-              sim.poleVy += HOLD_ASCENT_GRAVITY * dt;
+              sim.poleVy += HOLD_ASCENT_GRAVITY * gravScale * dt;
             } else if (sim.isHolding) {
-              sim.poleVy += APEX_ASCENT_GRAVITY * dt;
+              sim.poleVy += APEX_ASCENT_GRAVITY * gravScale * dt;
             } else {
-              sim.poleVy += RELEASE_ASCENT_GRAVITY * dt;
+              sim.poleVy += RELEASE_ASCENT_GRAVITY * gravScale * dt;
             }
           } else {
             const fallGravity = sim.isHolding ? HOLD_FALL_GRAVITY : NORMAL_FALL_GRAVITY;
-            sim.poleVy += fallGravity * dt;
+            sim.poleVy += fallGravity * gravScale * dt;
           }
 
           sim.poleY += sim.poleVy * dt;
@@ -2018,7 +2059,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
             if (sim.jumpBufferTimer > 0) {
               sim.isGrounded = false;
-              sim.poleVy = JUMP_INITIAL_VY;
+              sim.poleVy = JUMP_INITIAL_VY * airPaceScale;
               sim.holdTimer = 0;
               sim.jumpBufferTimer = 0;
             }
