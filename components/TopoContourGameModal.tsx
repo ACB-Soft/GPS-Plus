@@ -905,7 +905,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       rawName: string,
       isPenalty: boolean
     ) => {
-      const name = t(rawName);
+      const hideNames = simRef.current.peakScore >= TIER_EXPERT_SCORE;
+      if (hideNames && !isPenalty) return;
+
+      const showName = !hideNames;
+      const name = showName ? t(rawName) : '';
       const pxScale = ctx.getTransform().a || 1;
       const snap = (v: number) => Math.round(v * pxScale) / pxScale;
 
@@ -914,13 +918,13 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const penFont = '700 10px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
       ctx.font = nameFont;
-      const nameW = ctx.measureText(name).width;
+      const nameW = showName ? ctx.measureText(name).width : 0;
       const penText = '-25';
       ctx.font = penFont;
       const penW = isPenalty ? ctx.measureText(penText).width : 0;
 
       const cardW = Math.ceil(Math.max(nameW, penW) + 12);
-      const cardH = isPenalty ? 25 : 15;
+      const cardH = showName && isPenalty ? 25 : 15;
       const rawTopY = y - 6;
       const cardTopY = snap(Math.min(LOGICAL_H - cardH - 3, rawTopY));
       const cardLeftX = snap(cx - cardW / 2);
@@ -939,14 +943,16 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      ctx.font = nameFont;
-      ctx.fillStyle = '#1E293B';
-      ctx.fillText(name, centerX, snap(cardTopY + 7.8));
+      if (showName) {
+        ctx.font = nameFont;
+        ctx.fillStyle = '#1E293B';
+        ctx.fillText(name, centerX, snap(cardTopY + 7.8));
+      }
 
       if (isPenalty) {
         ctx.font = penFont;
         ctx.fillStyle = '#DC2626';
-        ctx.fillText(penText, centerX, snap(cardTopY + 18.8));
+        ctx.fillText(penText, centerX, snap(cardTopY + (showName ? 18.8 : 7.8)));
       }
 
       ctx.restore();
