@@ -71,6 +71,7 @@ const PX_PER_METER = 18;
 const TIER_MEDIUM_SCORE = 250;
 const TIER_HARD_SCORE = 500;
 const TIER_EXPERT_SCORE = 1000;
+const TIER_TURBO_SCORE = 3000;
 const ROLLING_START_WORLD_X = TIER_MEDIUM_SCORE * PX_PER_METER;
 
 const PENALTY_DEDUCTION = 25;
@@ -149,9 +150,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     distancePx: 0,
     penaltyPoints: 0,
     score: 0,
+    peakScore: 0,
     lastMilestone: 0,
     spareLives: 0,
     grantedLifeTier: 0 as 0 | 250 | 500 | 1000,
+    turboStarted: false,
     invulnerableTimer: 0,
     noticeTimer: 0,
     floatingPenalty: null as FloatingPenalty | null,
@@ -195,7 +198,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           ? Math.max(122, speed * 0.54)
           : tier === 3
             ? Math.max(116, speed * 0.46)
-            : Math.max(114, speed * 0.44);
+            : Math.max(114, speed * (speed > 340 ? 0.48 : 0.44));
 
     let gap = minSafeGap;
     if (chosenBucket === 'tight') {
@@ -485,9 +488,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     sim.distancePx = 0;
     sim.penaltyPoints = 0;
     sim.score = 0;
+    sim.peakScore = 0;
     sim.lastMilestone = 0;
     sim.spareLives = 0;
     sim.grantedLifeTier = 0;
+    sim.turboStarted = false;
     sim.invulnerableTimer = 0;
     sim.noticeTimer = 0;
     sim.floatingPenalty = null;
@@ -559,12 +564,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     setCrashReason('obstacle');
     simRef.current.distancePx = 0;
     simRef.current.penaltyPoints = 0;
+    simRef.current.peakScore = 0;
     simRef.current.poleY = BASE_GROUND_Y;
     simRef.current.poleVy = 0;
     simRef.current.isGrounded = true;
     simRef.current.isHolding = false;
     simRef.current.spareLives = 0;
     simRef.current.grantedLifeTier = 0;
+    simRef.current.turboStarted = false;
     simRef.current.invulnerableTimer = 0;
     simRef.current.noticeTimer = 0;
     simRef.current.floatingPenalty = null;
@@ -1893,15 +1900,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
         const worldMeters = Math.floor(sim.distancePx / PX_PER_METER);
 
-        // Smooth 4-tier speed curve based on physical progression
-        if (worldMeters < TIER_MEDIUM_SCORE) {
+        // Smooth progressive speed curve: climbs through 4 tiers and keeps accelerating past 3000 points
+        if (sim.peakScore >= TIER_TURBO_SCORE) {
+          sim.speed = Math.min(640, 315 + (sim.peakScore - TIER_TURBO_SCORE) * 0.045);
+        } else if (worldMeters < TIER_MEDIUM_SCORE) {
           sim.speed = 158 + (worldMeters / TIER_MEDIUM_SCORE) * 22;
         } else if (worldMeters < TIER_HARD_SCORE) {
           sim.speed = 180 + ((worldMeters - TIER_MEDIUM_SCORE) / 250) * 35;
         } else if (worldMeters < TIER_EXPERT_SCORE) {
           sim.speed = 215 + ((worldMeters - TIER_HARD_SCORE) / 500) * 45;
         } else {
-          sim.speed = Math.min(315, 260 + (worldMeters - TIER_EXPERT_SCORE) * 0.045);
+          sim.speed = Math.min(315, 260 + ((worldMeters - TIER_EXPERT_SCORE) / 2000) * 55);
         }
 
         const dx = sim.speed * dt;
@@ -1911,6 +1920,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
         const nextWorldMeters = Math.floor(sim.distancePx / PX_PER_METER);
         const nextScore = Math.max(0, nextWorldMeters - sim.penaltyPoints);
+        sim.peakScore = Math.max(sim.peakScore, nextScore);
         const poleBaseGroundY = getTerrainBaseY(sim.distancePx + POLE_X);
 
         if (nextScore !== sim.score) {
@@ -1919,7 +1929,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         }
 
         // Spare lives & tier transitions unlock monotonically based on world progression
-        if (nextWorldMeters >= TIER_EXPERT_SCORE && sim.grantedLifeTier < 1000) {
+        if (nextScore >= TIER_TURBO_SCORE && !sim.turboStarted) {
+          sim.turboStarted = true;
+          sim.noticeTimer = 2.0;
+          setPhaseNotice(t('3000 m · Hız Artışı Başladı!'));
+        } else if (nextWorldMeters >= TIER_EXPERT_SCORE && sim.grantedLifeTier < 1000) {
           sim.grantedLifeTier = 1000;
           sim.spareLives = Math.max(sim.spareLives, 3);
           setSpareLives(sim.spareLives);

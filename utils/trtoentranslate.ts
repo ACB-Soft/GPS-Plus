@@ -997,6 +997,7 @@ export const trToEnMap: Record<string, string> = {
   "Orta Parkur · +1 Yedek Can": "Medium Tier · +1 Spare Life",
   "İleri Parkur · 2 Yedek Can": "Hard Tier · 2 Spare Lives",
   "Uzman Parkur · 3 Yedek Can": "Expert Tier · 3 Spare Lives",
+  "3000 m · Hız Artışı Başladı!": "3000 m · Speed Escalation!",
   "Yedek Can Kullanıldı!": "Spare Life Used!",
   "Eşyükselti tepeleri, dere yatakları ve saha engellerini aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.": "Cross contour hills, creeks, and field hazards. Tap to hop, hold briefly to jump farther."
 };
