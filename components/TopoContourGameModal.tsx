@@ -1714,19 +1714,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillStyle = '#F1F5F9';
       ctx.fillRect(0, 0, logicalW, LOGICAL_H);
 
-      // Vertical topo grid lines
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-      ctx.lineWidth = 1;
-      const gridStep = 42;
-      const gridOffset = sim.groundScroll % gridStep;
-      for (let gx = -gridOffset; gx < logicalW; gx += gridStep) {
-        const gY = getTerrainBaseY(sim.distancePx + gx);
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, gY);
-        ctx.stroke();
-      }
-
       // Deep layered soil cutaway band under terrain curve
       const soilGrad = ctx.createLinearGradient(0, BASE_GROUND_Y - 25, 0, LOGICAL_H);
       soilGrad.addColorStop(0, '#E2E8F0');
