@@ -1067,7 +1067,20 @@ export const trToEnMap: Record<string, string> = {
   "Oyunlara Dön": "Back to Games",
   "Tepeleri ve saha engellerini zıplayarak aşın.": "Jump over hills and field obstacles.",
   "Parselleri düz çizgilerle eşit alanlara ayırın.": "Divide parcels into equal areas with straight cuts.",
-  "+1 Can": "+1 Life"
+  "+1 Can": "+1 Life",
+  "Aplikasyon Avcısı": "Stakeout Hunter",
+  "Mesafe ve yön ipuçlarıyla gizli noktayı bulun.": "Find the hidden benchmark using distance and bearing cues.",
+  "Alana dokunarak GNSS ölçümü alın; mesafe ve yön ipuçlarıyla gizli poligon noktasını en az denemeyle bulun.": "Tap the field to take a GNSS reading and locate the hidden benchmark in as few probes as possible.",
+  "Hak": "Left",
+  "Kusursuz Aplikasyon!": "Perfect Stakeout!",
+  "Nokta Bulundu!": "Benchmark Found!",
+  "Ölçüm hakkı bitti": "Out of probes",
+  "En yakın": "Closest",
+  "Mesafe + Yön": "Distance + Bearing",
+  "Mesafe + Bölge": "Distance + Sector",
+  "Trilaterasyon": "Trilateration",
+  "kare": "sq",
+  "İşaretli başlangıç noktasından yola çıkıp mesafe, yön ve açı ipuçlarıyla P1, P2... poligon noktalarını bulun.": "Start from the marked reference point and locate benchmark targets P1, P2... using distance, direction, and bearing cues."
 };
 
 /**

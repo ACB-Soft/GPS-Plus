@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom';
 import { useLanguage } from '../utils/LanguageContext';
 import safeStorage from '../utils/safeStorage';
 import ParcelSplitGame, { ParcelGameStats } from './ParcelSplitGame';
+import StakeoutHunterGame, { StakeoutGameStats } from './StakeoutHunterGame';
 
-type ActiveGame = 'hub' | 'runner' | 'split';
+type ActiveGame = 'hub' | 'runner' | 'split' | 'stakeout';
 type GameState = 'TITLE_MENU' | 'PLAYING' | 'GAME_OVER';
 type GapBucket = 'tight' | 'medium' | 'wide';
 type ImpactType = 'penalty' | 'life' | 'none';
@@ -130,6 +131,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
   const [activeGame, setActiveGame] = useState<ActiveGame>('hub');
   const [parcelStats, setParcelStats] = useState<ParcelGameStats>({
+    level: 1,
+    score: 0,
+    highScore: 0,
+    highLevel: 0,
+  });
+  const [stakeoutStats, setStakeoutStats] = useState<StakeoutGameStats>({
     level: 1,
     score: 0,
     highScore: 0,
@@ -2311,7 +2318,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           ? t('Oyunlar')
           : activeGame === 'runner'
             ? t('Arazi Koşusu')
-            : t('Parsel Böl')
+            : activeGame === 'split'
+              ? t('Parsel Böl')
+              : t('Aplikasyon Avcısı')
       }
     >
       <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden select-none">
@@ -2340,7 +2349,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
               <div className="min-w-0">
                 <h2 className="text-sm font-bold tracking-tight text-white truncate leading-tight">
-                  {activeGame === 'runner' ? t('Arazi Koşusu') : t('Parsel Böl')}
+                  {activeGame === 'runner'
+                    ? t('Arazi Koşusu')
+                    : activeGame === 'split'
+                      ? t('Parsel Böl')
+                      : t('Aplikasyon Avcısı')}
                 </h2>
 
                 {activeGame === 'runner' ? (
@@ -2353,7 +2366,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       {t('Rekor')}: <strong className="text-amber-300">{highScore} m</strong>
                     </span>
                   </div>
-                ) : (
+                ) : activeGame === 'split' ? (
                   <div className="flex items-center gap-2 text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
                     <span>
                       {t('Puan')}: <strong className="text-white">{parcelStats.score}</strong>
@@ -2361,6 +2374,16 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     <span aria-hidden="true">·</span>
                     <span>
                       {t('Rekor')}: <strong className="text-amber-300">{parcelStats.highScore}</strong>
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
+                    <span>
+                      {t('Puan')}: <strong className="text-white">{stakeoutStats.score}</strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {t('Rekor')}: <strong className="text-amber-300">{stakeoutStats.highScore}</strong>
                     </span>
                   </div>
                 )}
@@ -2388,7 +2411,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           }`}
         >
           {activeGame === 'hub' ? (
-            <div className="relative w-full h-full flex flex-col justify-center px-5 py-6">
+            <div className="relative w-full h-full flex flex-col justify-center px-4 sm:px-5 py-4 sm:py-5">
               {/* Subtle topographic survey-sheet background artwork */}
               <svg
                 viewBox="0 0 448 510"
@@ -2420,15 +2443,15 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 </g>
               </svg>
 
-              {/* Two balanced stacked horizontal cards */}
-              <div className="relative z-10 flex flex-col gap-4">
+              {/* Three balanced stacked horizontal cards */}
+              <div className="relative z-10 flex flex-col gap-3 sm:gap-3.5">
                 <button
                   type="button"
                   onClick={() => setActiveGame('runner')}
-                  className="group w-full min-h-[146px] sm:min-h-[158px] p-5 bg-white hover:bg-white border border-slate-200/90 hover:border-blue-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-4 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="group w-full min-h-[112px] sm:min-h-[124px] p-3.5 sm:p-4 bg-white hover:bg-white border border-slate-200/90 hover:border-blue-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
                   {/* Bespoke Terrain Runner SVG emblem: Running surveyor with GNSS rover */}
-                  <div className="w-[88px] h-[88px] sm:w-[96px] sm:h-[96px] rounded-xl bg-gradient-to-br from-sky-50 via-blue-50/60 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-blue-200">
+                  <div className="w-[74px] h-[74px] sm:w-[82px] sm:h-[82px] rounded-xl bg-gradient-to-br from-sky-50 via-blue-50/60 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-blue-200">
                     <svg viewBox="0 0 96 96" className="w-full h-full" aria-hidden="true">
                       {/* Soft topographic rolling hills */}
                       <path
@@ -2588,10 +2611,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-base sm:text-[17px] font-bold tracking-tight text-slate-900 leading-snug">
+                    <h3 className="text-[15px] sm:text-base font-bold tracking-tight text-slate-900 leading-snug">
                       {t('Arazi Koşusu')}
                     </h3>
-                    <p className="text-xs sm:text-[13px] text-slate-500 mt-1.5 leading-relaxed">
+                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                       {t('Tepeleri ve saha engellerini zıplayarak aşın.')}
                     </p>
                   </div>
@@ -2605,10 +2628,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 <button
                   type="button"
                   onClick={() => setActiveGame('split')}
-                  className="group w-full min-h-[146px] sm:min-h-[158px] p-5 bg-white hover:bg-white border border-slate-200/90 hover:border-emerald-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-4 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  className="group w-full min-h-[112px] sm:min-h-[124px] p-3.5 sm:p-4 bg-white hover:bg-white border border-slate-200/90 hover:border-emerald-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                 >
                   {/* Bespoke Parcel Split SVG emblem */}
-                  <div className="w-[88px] h-[88px] sm:w-[96px] sm:h-[96px] rounded-xl bg-gradient-to-br from-emerald-50 via-teal-50/50 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-emerald-200">
+                  <div className="w-[74px] h-[74px] sm:w-[82px] sm:h-[82px] rounded-xl bg-gradient-to-br from-emerald-50 via-teal-50/50 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-emerald-200">
                     <svg viewBox="0 0 96 96" className="w-full h-full" aria-hidden="true">
                       {/* Left split half */}
                       <polygon points="20,24 52,18 44,74 16,68" fill="#D1FAE5" />
@@ -2642,16 +2665,107 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-base sm:text-[17px] font-bold tracking-tight text-slate-900 leading-snug">
+                    <h3 className="text-[15px] sm:text-base font-bold tracking-tight text-slate-900 leading-snug">
                       {t('Parsel Böl')}
                     </h3>
-                    <p className="text-xs sm:text-[13px] text-slate-500 mt-1.5 leading-relaxed">
+                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                       {t('Parselleri düz çizgilerle eşit alanlara ayırın.')}
                     </p>
                   </div>
 
                   <i
                     className="fas fa-chevron-right text-xs text-slate-400 group-hover:text-emerald-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5"
+                    aria-hidden="true"
+                  ></i>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveGame('stakeout')}
+                  className="group w-full min-h-[112px] sm:min-h-[124px] p-3.5 sm:p-4 bg-white hover:bg-white border border-slate-200/90 hover:border-amber-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                >
+                  {/* Bespoke Stakeout Hunter SVG emblem: Trilateration circles & survey benchmark */}
+                  <div className="w-[74px] h-[74px] sm:w-[82px] sm:h-[82px] rounded-xl bg-gradient-to-br from-amber-50 via-orange-50/50 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-amber-200">
+                    <svg viewBox="0 0 96 96" className="w-full h-full" aria-hidden="true">
+                      {/* Soft grid crosses */}
+                      <g stroke="#CBD5E1" strokeWidth="1" opacity="0.55">
+                        <path d="M24 22v6M21 25h6M72 22v6M69 25h6M24 68v6M21 71h6M72 68v6M69 71h6" />
+                      </g>
+
+                      {/* Trilateration dashed distance circle 1 (warm amber) */}
+                      <circle
+                        cx="32"
+                        cy="60"
+                        r="31"
+                        fill="rgba(217, 119, 6, 0.06)"
+                        stroke="#D97706"
+                        strokeWidth="1.6"
+                        strokeDasharray="4 3"
+                      />
+
+                      {/* Trilateration dashed distance circle 2 (sky blue) */}
+                      <circle
+                        cx="66"
+                        cy="36"
+                        r="28"
+                        fill="rgba(2, 132, 199, 0.06)"
+                        stroke="#0284C7"
+                        strokeWidth="1.5"
+                        strokeDasharray="4 3"
+                      />
+
+                      {/* Traverse dashed line */}
+                      <line
+                        x1="32"
+                        y1="60"
+                        x2="66"
+                        y2="36"
+                        stroke="#64748B"
+                        strokeWidth="1.2"
+                        strokeDasharray="2 3"
+                        opacity="0.65"
+                      />
+
+                      {/* Probe 1 pin & bearing arrow */}
+                      <line
+                        x1="32"
+                        y1="60"
+                        x2="45"
+                        y2="46"
+                        stroke="#D97706"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                      <polygon points="48,43 41,45 46,50" fill="#D97706" />
+                      <circle cx="32" cy="60" r="5.5" fill="#D97706" stroke="#FFFFFF" strokeWidth="1.8" />
+
+                      {/* Probe 2 pin */}
+                      <circle cx="66" cy="36" r="5" fill="#0284C7" stroke="#FFFFFF" strokeWidth="1.8" />
+
+                      {/* Target survey benchmark triangle at circle intersection */}
+                      <circle cx="52" cy="36" r="10.5" fill="rgba(5, 150, 105, 0.16)" stroke="#059669" strokeWidth="1.2" strokeDasharray="3 2" opacity="0.9" />
+                      <polygon
+                        points="52,27 60,41 44,41"
+                        fill="#059669"
+                        stroke="#FFFFFF"
+                        strokeWidth="1.8"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx="52" cy="37" r="1.8" fill="#FFFFFF" />
+                    </svg>
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-[15px] sm:text-base font-bold tracking-tight text-slate-900 leading-snug">
+                      {t('Aplikasyon Avcısı')}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                      {t('Mesafe ve yön ipuçlarıyla gizli noktayı bulun.')}
+                    </p>
+                  </div>
+
+                  <i
+                    className="fas fa-chevron-right text-xs text-slate-400 group-hover:text-amber-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5"
                     aria-hidden="true"
                   ></i>
                 </button>
@@ -2742,8 +2856,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 </div>
               )}
             </>
-          ) : (
+          ) : activeGame === 'split' ? (
             <ParcelSplitGame onStatsChange={setParcelStats} />
+          ) : (
+            <StakeoutHunterGame onStatsChange={setStakeoutStats} />
           )}
         </div>
       </div>
