@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useLanguage } from '../utils/LanguageContext';
 import safeStorage from '../utils/safeStorage';
+import ParcelSplitGame, { ParcelGameStats } from './ParcelSplitGame';
 
+type ActiveGame = 'hub' | 'runner' | 'split';
 type GameState = 'TITLE_MENU' | 'PLAYING' | 'GAME_OVER';
 type GapBucket = 'tight' | 'medium' | 'wide';
 type ImpactType = 'penalty' | 'life' | 'none';
@@ -125,6 +127,14 @@ const getTrapezoidHeightAtRatio = (t: number, height: number, slopeFraction = 0.
 
 const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const { t } = useLanguage();
+
+  const [activeGame, setActiveGame] = useState<ActiveGame>('hub');
+  const [parcelStats, setParcelStats] = useState<ParcelGameStats>({
+    level: 1,
+    score: 0,
+    highScore: 0,
+    highLevel: 0,
+  });
 
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [distance, setDistance] = useState(0);
@@ -588,7 +598,13 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   }, []);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (isOpen) {
+      setActiveGame('hub');
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || activeGame !== 'runner') {
       simRef.current.isHolding = false;
       return;
     }
@@ -617,10 +633,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       { kind: 'creek', impactType: 'penalty', x: 196, width: 48, height: 36, plateauRatio: 0, label: 'Küçük Dere' },
       { kind: 'manhole', impactType: 'life', x: 288, width: 48, height: 74, plateauRatio: 0, label: 'Açık Rögar' },
     ];
-  }, [isOpen]);
+  }, [isOpen, activeGame]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || activeGame !== 'runner') return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.key === 'ArrowUp') {
@@ -647,10 +663,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [isOpen, releaseHoldJump, resetAndStartGame, startHoldJump]);
+  }, [isOpen, activeGame, releaseHoldJump, resetAndStartGame, startHoldJump]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || activeGame !== 'runner') return;
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -2256,7 +2272,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isOpen, spawnNextFeature, t]);
+  }, [isOpen, activeGame, spawnNextFeature, t]);
 
   if (!isOpen) return null;
 
@@ -2290,122 +2306,444 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
-      aria-label={t('Arazi Koşusu')}
+      aria-label={
+        activeGame === 'hub'
+          ? t('Oyunlar')
+          : activeGame === 'runner'
+            ? t('Arazi Koşusu')
+            : t('Parsel Böl')
+      }
     >
       <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden select-none">
         {/* Fixed-height Top HUD Header */}
-        <div className="px-4 py-3 bg-slate-800 text-white flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h3 className="text-sm font-black tracking-tight truncate">
-              {t('Arazi Koşusu')}
-            </h3>
-            <div className="flex items-center gap-2 text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
-              <span>
-                {t('Mesafe')}: <strong className="text-white">{distance} m</strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {t('Rekor')}: <strong className="text-amber-300">{highScore} m</strong>
-              </span>
+        <div className="px-3.5 sm:px-4 py-3 bg-slate-800 text-white flex items-center justify-between gap-2 min-h-[64px]">
+          {activeGame === 'hub' ? (
+            <div className="min-w-0 flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-slate-700/80 text-slate-100 flex items-center justify-center shrink-0">
+                <i className="fas fa-gamepad text-sm" aria-hidden="true"></i>
+              </div>
+              <h2 className="text-base font-bold tracking-tight text-white truncate">
+                {t('Oyunlar')}
+              </h2>
             </div>
-          </div>
+          ) : (
+            <div className="min-w-0 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveGame('hub')}
+                className="w-10 h-10 rounded-xl bg-slate-700/80 hover:bg-slate-700 text-slate-100 flex items-center justify-center transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                title={t('Oyunlara Dön')}
+                aria-label={t('Oyunlara Dön')}
+              >
+                <i className="fas fa-arrow-left text-sm" aria-hidden="true"></i>
+              </button>
+
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold tracking-tight text-white truncate leading-tight">
+                  {activeGame === 'runner' ? t('Arazi Koşusu') : t('Parsel Böl')}
+                </h2>
+
+                {activeGame === 'runner' ? (
+                  <div className="flex items-center gap-2 text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
+                    <span>
+                      {t('Mesafe')}: <strong className="text-white">{distance} m</strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {t('Rekor')}: <strong className="text-amber-300">{highScore} m</strong>
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
+                    <span>
+                      {t('Puan')}: <strong className="text-white">{parcelStats.score}</strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {t('Rekor')}: <strong className="text-amber-300">{parcelStats.highScore}</strong>
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="w-10 h-10 rounded-xl bg-slate-700/80 hover:bg-slate-700 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+              className="w-10 h-10 rounded-xl bg-slate-700/80 hover:bg-slate-700 text-slate-200 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               title={t('Kapat')}
               aria-label={t('Kapat')}
             >
-              <i className="fas fa-times text-sm"></i>
+              <i className="fas fa-times text-sm" aria-hidden="true"></i>
             </button>
           </div>
         </div>
 
-        {/* Tall Fixed-height 2D Canvas Viewport */}
-        <div className="relative w-full h-[460px] sm:h-[510px] max-h-[82dvh] bg-slate-100 overflow-hidden touch-none">
-          <canvas
-            ref={canvasRef}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              startHoldJump();
-            }}
-            onPointerUp={releaseHoldJump}
-            onPointerCancel={releaseHoldJump}
-            onPointerLeave={releaseHoldJump}
-            className="w-full h-full block cursor-pointer touch-none"
-          />
-
-          {/* Top-right Spare Lives HUD inside Game Viewport */}
-          {gameState !== 'TITLE_MENU' && (
-            <div
-              className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/85 backdrop-blur-xs border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums pointer-events-none"
-              aria-label={`${t('Yedek Can')}: ${spareLives}`}
-            >
-              <i
-                className={`fas fa-heart text-[11px] ${spareLives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
+        {/* Viewport: Fixed height shared across Hub and both games */}
+        <div
+          className={`relative w-full h-[460px] sm:h-[510px] max-h-[82dvh] overflow-hidden ${
+            activeGame === 'hub' ? 'bg-slate-50' : 'bg-slate-100 touch-none'
+          }`}
+        >
+          {activeGame === 'hub' ? (
+            <div className="relative w-full h-full flex flex-col justify-center px-5 py-6">
+              {/* Subtle topographic survey-sheet background artwork */}
+              <svg
+                viewBox="0 0 448 510"
+                fill="none"
+                preserveAspectRatio="xMidYMid slice"
+                className="absolute inset-0 w-full h-full pointer-events-none"
                 aria-hidden="true"
-              ></i>
-              <strong className={spareLives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
-                ×{spareLives}
-              </strong>
-            </div>
-          )}
+              >
+                {/* Faint coordinate registration crosses */}
+                <g stroke="#CBD5E1" strokeWidth="1" opacity="0.55">
+                  <path d="M56 54v8M52 58h8M168 54v8M164 58h8M280 54v8M276 58h8M392 54v8M388 58h8" />
+                  <path d="M56 154v8M52 158h8M392 154v8M388 158h8" />
+                  <path d="M56 346v8M52 350h8M392 346v8M388 350h8" />
+                  <path d="M56 446v8M52 450h8M168 446v8M164 450h8M280 446v8M276 450h8M392 446v8M388 450h8" />
+                </g>
 
-          {/* Non-blocking Stage & Life Notification Banner */}
-          {gameState === 'PLAYING' && phaseNotice && (
-            <div className="absolute top-3 left-3 z-10 max-w-[calc(100%-96px)] truncate px-3 py-1 bg-slate-900/85 text-white text-[11px] font-bold rounded-lg shadow-md whitespace-nowrap pointer-events-none animate-in fade-in duration-150">
-              {phaseNotice}
-            </div>
-          )}
+                {/* Top-right delicate contour curves */}
+                <g stroke="#CBD5E1" strokeWidth="1.2" opacity="0.5">
+                  <path d="M250 -10C265 48 310 88 375 95C410 99 436 90 462 72" />
+                  <path d="M286 -10C298 34 334 65 384 70C415 73 438 64 462 49" />
+                  <path d="M322 -10C332 21 358 43 394 46C419 48 440 41 462 28" />
+                </g>
 
-          {/* Centered Title Overlay inside Fixed Canvas */}
-          {gameState === 'TITLE_MENU' && (
-            <div className="absolute inset-0 bg-slate-900/15 backdrop-blur-[1px] flex items-center justify-center p-4 pointer-events-none">
-              <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-4 max-w-[310px] w-full text-center pointer-events-auto">
-                <p className="text-sm font-black text-slate-900">
-                  {t('Arazi Koşusu')}
-                </p>
-                <p className="text-xs font-medium text-slate-600 mt-1.5 leading-relaxed">
-                  {t('Eşyükselti tepeleri, dere yatakları ve saha engellerini aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.')}
-                </p>
+                {/* Bottom-left delicate contour curves */}
+                <g stroke="#CBD5E1" strokeWidth="1.2" opacity="0.55">
+                  <path d="M-16 385C34 378 82 396 122 432C156 462 184 492 218 520" />
+                  <path d="M-16 418C26 412 65 426 98 456C127 482 150 503 176 520" />
+                  <path d="M-16 452C18 448 48 458 72 480C92 498 110 511 130 520" />
+                </g>
+              </svg>
+
+              {/* Two balanced stacked horizontal cards */}
+              <div className="relative z-10 flex flex-col gap-4">
                 <button
                   type="button"
-                  onClick={resetAndStartGame}
-                  className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                  onClick={() => setActiveGame('runner')}
+                  className="group w-full min-h-[146px] sm:min-h-[158px] p-5 bg-white hover:bg-white border border-slate-200/90 hover:border-blue-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-4 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
-                  {t('Başla')}
+                  {/* Bespoke Terrain Runner SVG emblem: Running surveyor with GNSS rover */}
+                  <div className="w-[88px] h-[88px] sm:w-[96px] sm:h-[96px] rounded-xl bg-gradient-to-br from-sky-50 via-blue-50/60 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-blue-200">
+                    <svg viewBox="0 0 96 96" className="w-full h-full" aria-hidden="true">
+                      {/* Soft topographic rolling hills */}
+                      <path
+                        d="M0 78 Q24 62 48 73 Q72 82 96 68 L96 96 L0 96 Z"
+                        fill="#DBEAFE"
+                      />
+                      <path
+                        d="M0 78 Q24 62 48 73 Q72 82 96 68"
+                        fill="none"
+                        stroke="#2563EB"
+                        strokeWidth="1.9"
+                      />
+                      <path
+                        d="M0 86 Q26 73 50 82 Q74 90 96 78"
+                        fill="none"
+                        stroke="#93C5FD"
+                        strokeWidth="1.1"
+                        strokeDasharray="3 3"
+                      />
+
+                      {/* Subtle motion lines behind runner */}
+                      <g stroke="#94A3B8" strokeWidth="1.5" strokeLinecap="round" opacity="0.6">
+                        <line x1="16" y1="42" x2="26" y2="42" />
+                        <line x1="12" y1="49" x2="24" y2="49" />
+                        <line x1="19" y1="56" x2="27" y2="56" />
+                      </g>
+
+                      {/* Contact shadow on terrain */}
+                      <ellipse cx="44" cy="73" rx="14" ry="2.6" fill="rgba(15, 23, 42, 0.14)" />
+
+                      {/* Running surveyor avatar with GNSS rover */}
+                      <g transform="translate(42, 71) scale(1.22) rotate(4)">
+                        {/* Back arm swinging */}
+                        <g transform="translate(-1.5, -21.5) rotate(24)">
+                          <rect x="-1.8" y="0" width="3.6" height="8.2" rx="1.6" fill="#0F172A" />
+                          <circle cx="0" cy="8.8" r="1.9" fill="#FDBA74" />
+                        </g>
+
+                        {/* Back leg */}
+                        <g transform="translate(-1.2, -13) rotate(32)">
+                          <rect x="-2.3" y="0" width="4.6" height="10.6" rx="2" fill="#334155" />
+                          <rect x="-2.2" y="9.6" width="6.6" height="3.6" rx="1.4" fill="#78350F" />
+                        </g>
+
+                        {/* Front leg */}
+                        <g transform="translate(1.2, -13) rotate(-28)">
+                          <rect x="-2.3" y="0" width="4.6" height="10.6" rx="2" fill="#1E293B" />
+                          <rect x="-2.2" y="9.6" width="6.6" height="3.6" rx="1.4" fill="#451A03" />
+                        </g>
+
+                        {/* Torso + hi-vis orange surveyor safety vest */}
+                        <rect x="-5.2" y="-23.8" width="10.4" height="12.2" rx="2.8" fill="#1E293B" />
+                        <rect
+                          x="-5.2"
+                          y="-23.2"
+                          width="10.4"
+                          height="11.2"
+                          rx="2.4"
+                          fill="#F97316"
+                          stroke="#9A3412"
+                          strokeWidth="0.9"
+                        />
+                        <rect x="-4.7" y="-19.2" width="9.4" height="1.7" fill="#F8FAFC" />
+                        <rect x="-4.7" y="-15.4" width="9.4" height="1.7" fill="#F8FAFC" />
+
+                        {/* Head & face */}
+                        <circle cx="0.8" cy="-28.2" r="4.2" fill="#FDBA74" />
+                        <circle cx="3.1" cy="-28.5" r="0.85" fill="#0F172A" />
+
+                        {/* White surveyor hard hat */}
+                        <path
+                          d="M-4.3 -29.6 A5.1 5.1 0 0 1 5.7 -29.6 Z"
+                          fill="#FFFFFF"
+                          stroke="#334155"
+                          strokeWidth="1"
+                        />
+                        <rect
+                          x="-4.6"
+                          y="-30.2"
+                          width="12.2"
+                          height="2.1"
+                          rx="1"
+                          fill="#FFFFFF"
+                          stroke="#334155"
+                          strokeWidth="0.9"
+                        />
+
+                        {/* GNSS rover jalon pole */}
+                        <g transform="translate(8.8, 0) rotate(5)">
+                          {/* Tip */}
+                          <polygon points="-1.2,-4 1.2,-4 0,-0.5" fill="#334155" />
+                          {/* Upper carbon shaft */}
+                          <rect x="-1.2" y="-36" width="2.4" height="17.6" fill="#334155" />
+                          {/* Red/white striped lower section */}
+                          <rect x="-1.2" y="-18.4" width="2.4" height="4.8" fill="#DC2626" />
+                          <rect x="-1.2" y="-13.6" width="2.4" height="4.8" fill="#FFFFFF" />
+                          <rect x="-1.2" y="-8.8" width="2.4" height="4.8" fill="#DC2626" />
+                          <rect
+                            x="-1.2"
+                            y="-36"
+                            width="2.4"
+                            height="32"
+                            fill="none"
+                            stroke="#0F172A"
+                            strokeWidth="0.7"
+                          />
+
+                          {/* Mounted GNSS data collector */}
+                          <g transform="translate(1.4, -19.5) rotate(-20)">
+                            <rect x="-1.5" y="-2.5" width="4.6" height="3.2" rx="0.8" fill="#0F172A" />
+                            <rect x="-0.8" y="-1.9" width="3.2" height="1.8" fill="#38BDF8" />
+                          </g>
+
+                          {/* GNSS receiver antenna dome */}
+                          <rect x="-2.6" y="-38" width="5.2" height="2" fill="#1E293B" />
+                          <path
+                            d="M-5.8 -38.5 Q0 -43.8 5.8 -38.5 L4.8 -37.2 L-4.8 -37.2 Z"
+                            fill="#FFFFFF"
+                            stroke="#0F172A"
+                            strokeWidth="0.95"
+                          />
+                          <rect x="-4.6" y="-38.8" width="9.2" height="1.3" fill="#0284C7" />
+                          <circle cx="2.5" cy="-39.8" r="0.85" fill="#10B981" />
+
+                          {/* Satellite signal arcs */}
+                          <path
+                            d="M-4.6 -44.2 Q0 -47.4 4.6 -44.2"
+                            fill="none"
+                            stroke="#0284C7"
+                            strokeWidth="1.15"
+                            strokeLinecap="round"
+                            opacity="0.9"
+                          />
+                          <path
+                            d="M-7.2 -46.8 Q0 -51.4 7.2 -46.8"
+                            fill="none"
+                            stroke="#0284C7"
+                            strokeWidth="1.05"
+                            strokeLinecap="round"
+                            opacity="0.55"
+                          />
+                        </g>
+
+                        {/* Front arm gripping the GNSS pole */}
+                        <line
+                          x1="0.8"
+                          y1="-21"
+                          x2="7.8"
+                          y2="-17.5"
+                          stroke="#1E293B"
+                          strokeWidth="3.3"
+                          strokeLinecap="round"
+                        />
+                        <circle cx="8" cy="-17.5" r="2" fill="#FDBA74" />
+                      </g>
+                    </svg>
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-base sm:text-[17px] font-bold tracking-tight text-slate-900 leading-snug">
+                      {t('Arazi Koşusu')}
+                    </h3>
+                    <p className="text-xs sm:text-[13px] text-slate-500 mt-1.5 leading-relaxed">
+                      {t('Tepeleri ve saha engellerini zıplayarak aşın.')}
+                    </p>
+                  </div>
+
+                  <i
+                    className="fas fa-chevron-right text-xs text-slate-400 group-hover:text-blue-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5"
+                    aria-hidden="true"
+                  ></i>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveGame('split')}
+                  className="group w-full min-h-[146px] sm:min-h-[158px] p-5 bg-white hover:bg-white border border-slate-200/90 hover:border-emerald-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-4 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                >
+                  {/* Bespoke Parcel Split SVG emblem */}
+                  <div className="w-[88px] h-[88px] sm:w-[96px] sm:h-[96px] rounded-xl bg-gradient-to-br from-emerald-50 via-teal-50/50 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-emerald-200">
+                    <svg viewBox="0 0 96 96" className="w-full h-full" aria-hidden="true">
+                      {/* Left split half */}
+                      <polygon points="20,24 52,18 44,74 16,68" fill="#D1FAE5" />
+                      {/* Right split half */}
+                      <polygon points="52,18 78,28 74,72 44,74" fill="#DBEAFE" />
+                      {/* Outer parcel boundary */}
+                      <polygon
+                        points="20,24 52,18 78,28 74,72 44,74 16,68"
+                        fill="none"
+                        stroke="#1E293B"
+                        strokeWidth="2"
+                        strokeLinejoin="round"
+                      />
+                      {/* Split cut line */}
+                      <line
+                        x1="54"
+                        y1="10"
+                        x2="42"
+                        y2="84"
+                        stroke="#059669"
+                        strokeWidth="2"
+                        strokeDasharray="4 3"
+                        strokeLinecap="round"
+                      />
+                      {/* Corner stakes */}
+                      <circle cx="20" cy="24" r="2.8" fill="#FFFFFF" stroke="#1E293B" strokeWidth="1.6" />
+                      <circle cx="78" cy="28" r="2.8" fill="#FFFFFF" stroke="#1E293B" strokeWidth="1.6" />
+                      <circle cx="74" cy="72" r="2.8" fill="#FFFFFF" stroke="#1E293B" strokeWidth="1.6" />
+                      <circle cx="16" cy="68" r="2.8" fill="#FFFFFF" stroke="#1E293B" strokeWidth="1.6" />
+                    </svg>
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-base sm:text-[17px] font-bold tracking-tight text-slate-900 leading-snug">
+                      {t('Parsel Böl')}
+                    </h3>
+                    <p className="text-xs sm:text-[13px] text-slate-500 mt-1.5 leading-relaxed">
+                      {t('Parselleri düz çizgilerle eşit alanlara ayırın.')}
+                    </p>
+                  </div>
+
+                  <i
+                    className="fas fa-chevron-right text-xs text-slate-400 group-hover:text-emerald-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5"
+                    aria-hidden="true"
+                  ></i>
                 </button>
               </div>
             </div>
-          )}
+          ) : activeGame === 'runner' ? (
+            <>
+              <canvas
+                ref={canvasRef}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  startHoldJump();
+                }}
+                onPointerUp={releaseHoldJump}
+                onPointerCancel={releaseHoldJump}
+                onPointerLeave={releaseHoldJump}
+                className="w-full h-full block cursor-pointer touch-none"
+              />
 
-          {/* Centered Game Over Overlay inside Fixed Canvas */}
-          {gameState === 'GAME_OVER' && (
-            <div className="absolute inset-0 bg-slate-900/25 backdrop-blur-[1px] flex items-center justify-center p-4">
-              <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-4 max-w-[290px] w-full text-center">
-                <p className="text-sm font-black text-slate-900">
-                  {isNewRecord ? t('Yeni Rekor!') : getCrashLabel(crashReason)}
-                </p>
-                <div className="flex items-center justify-center gap-2 text-xs text-slate-600 font-mono tabular-nums mt-1.5">
-                  <span>
-                    {t('Mesafe')}: <strong className="text-slate-900">{distance} m</strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {t('Rekor')}: <strong className="text-blue-600">{highScore} m</strong>
-                  </span>
+              {/* Top-right Spare Lives HUD inside Game Viewport */}
+              {gameState !== 'TITLE_MENU' && (
+                <div
+                  className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/85 backdrop-blur-xs border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums pointer-events-none"
+                  aria-label={`${t('Yedek Can')}: ${spareLives}`}
+                >
+                  <i
+                    className={`fas fa-heart text-[11px] ${spareLives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
+                    aria-hidden="true"
+                  ></i>
+                  <strong className={spareLives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
+                    ×{spareLives}
+                  </strong>
                 </div>
-                <button
-                  type="button"
-                  onClick={resetAndStartGame}
-                  className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
-                >
-                  {t('Tekrar Oyna')}
-                </button>
-              </div>
-            </div>
+              )}
+
+              {/* Non-blocking Stage & Life Notification Banner */}
+              {gameState === 'PLAYING' && phaseNotice && (
+                <div className="absolute top-3 left-3 z-10 max-w-[calc(100%-96px)] truncate px-3 py-1 bg-slate-900/85 text-white text-[11px] font-bold rounded-lg shadow-md whitespace-nowrap pointer-events-none animate-in fade-in duration-150">
+                  {phaseNotice}
+                </div>
+              )}
+
+              {/* Centered Title Overlay inside Fixed Canvas */}
+              {gameState === 'TITLE_MENU' && (
+                <div className="absolute inset-0 bg-slate-900/15 backdrop-blur-[1px] flex items-center justify-center p-4 pointer-events-none">
+                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-4 max-w-[310px] w-full text-center pointer-events-auto">
+                    <p className="text-sm font-black text-slate-900">
+                      {t('Arazi Koşusu')}
+                    </p>
+                    <p className="text-xs font-medium text-slate-600 mt-1.5 leading-relaxed">
+                      {t('Eşyükselti tepeleri, dere yatakları ve saha engellerini aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={resetAndStartGame}
+                      className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                    >
+                      {t('Başla')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Centered Game Over Overlay inside Fixed Canvas */}
+              {gameState === 'GAME_OVER' && (
+                <div className="absolute inset-0 bg-slate-900/25 backdrop-blur-[1px] flex items-center justify-center p-4">
+                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-4 max-w-[290px] w-full text-center">
+                    <p className="text-sm font-black text-slate-900">
+                      {isNewRecord ? t('Yeni Rekor!') : getCrashLabel(crashReason)}
+                    </p>
+                    <div className="flex items-center justify-center gap-2 text-xs text-slate-600 font-mono tabular-nums mt-1.5">
+                      <span>
+                        {t('Mesafe')}: <strong className="text-slate-900">{distance} m</strong>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {t('Rekor')}: <strong className="text-blue-600">{highScore} m</strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={resetAndStartGame}
+                      className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                    >
+                      {t('Tekrar Oyna')}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <ParcelSplitGame onStatsChange={setParcelStats} />
           )}
         </div>
       </div>
