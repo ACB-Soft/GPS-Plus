@@ -82,7 +82,7 @@ export const generateKML = (
     const koorSisVal = loc.coordinateSystem || 'WGS84';
     const photoRelPath = photoPathByPointId?.get(loc.id);
     const photoHtml = photoRelPath
-      ? `<div style="margin-top:12px;"><img src="${photoRelPath}" width="600" style="width:100%;max-width:100%;height:auto;display:block;border-radius:6px;" alt="${escapeXml(nameVal)}" /></div>`
+      ? `<div style="margin-top:12px;"><a href="${photoRelPath}"><img src="${photoRelPath}" width="1000" style="width:100%;max-width:1000px;height:auto;display:block;border-radius:6px;border:0;" alt="${escapeXml(nameVal)}" /></a></div>`
       : '';
     const projectedBalloonFields = isWGS84
       ? ''
@@ -90,7 +90,7 @@ export const generateKML = (
     const projectedExtendedData = isWGS84
       ? ''
       : `\n        <Data name="Y_Saga"><value>${ySagaVal}</value></Data>\n        <Data name="X_Yukari"><value>${xYukariVal}</value></Data>`;
-    const balloonBody = `<div style="width:${photoRelPath ? '600px' : 'auto'};max-width:100%;font-family:sans-serif;font-size:13px;line-height:1.45;"><b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/>${projectedBalloonFields}<b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}${photoHtml}</div>`;
+    const balloonBody = `<div style="width:${photoRelPath ? '1000px' : 'auto'};max-width:100%;font-family:sans-serif;font-size:13px;line-height:1.45;"><b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/>${projectedBalloonFields}<b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}${photoHtml}</div>`;
 
     return `
     <Placemark>
