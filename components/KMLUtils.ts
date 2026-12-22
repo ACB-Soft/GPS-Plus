@@ -48,10 +48,32 @@ export const createCircleKmlCoordinates = (
   return coords.join(' ');
 };
 
+export interface KmlPhotoRef {
+  path: string;
+  width?: number;
+  height?: number;
+}
+
+const getBalloonPhotoDimensions = (width?: number, height?: number): { width: number; height?: number } => {
+  if (!width || !height || width <= 0 || height <= 0) {
+    return { width: 850 };
+  }
+
+  const isPortrait = height > width;
+  const maxWidth = isPortrait ? 700 : 900;
+  const maxHeight = 720;
+  const scale = Math.min(1, maxWidth / width, maxHeight / height);
+
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+};
+
 export const generateKML = (
   locations: SavedLocation[],
   projectName: string,
-  photoPathByPointId?: Map<string, string>
+  photoByPointId?: Map<string, string | KmlPhotoRef>
 ): string => {
   const dateStr = new Date().toLocaleDateString('tr-TR').replace(/\./g, '-');
   const folderName = `${projectName}_${dateStr}`;
@@ -80,17 +102,25 @@ export const generateKML = (
     const hElipsoidVal = ellipsoidalH !== null ? ellipsoidalH.toFixed(3) : "0.000";
     const hassasVal = radius.toFixed(2);
     const koorSisVal = loc.coordinateSystem || 'WGS84';
-    const photoRelPath = photoPathByPointId?.get(loc.id);
-    const photoHtml = photoRelPath
-      ? `<div style="margin-top:12px;"><a href="${photoRelPath}"><img src="${photoRelPath}" width="1000" style="width:100%;max-width:1000px;height:auto;display:block;border-radius:6px;border:0;" alt="${escapeXml(nameVal)}" /></a></div>`
-      : '';
+    const rawPhoto = photoByPointId?.get(loc.id);
+    const photoRef: KmlPhotoRef | undefined = typeof rawPhoto === 'string' ? { path: rawPhoto } : rawPhoto;
     const projectedBalloonFields = isWGS84
       ? ''
       : `<b>Y_Saga:</b> ${ySagaVal}<br/><b>X_Yukari:</b> ${xYukariVal}<br/>`;
     const projectedExtendedData = isWGS84
       ? ''
       : `\n        <Data name="Y_Saga"><value>${ySagaVal}</value></Data>\n        <Data name="X_Yukari"><value>${xYukariVal}</value></Data>`;
-    const balloonBody = `<div style="width:${photoRelPath ? '1000px' : 'auto'};max-width:100%;font-family:sans-serif;font-size:13px;line-height:1.45;"><b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/>${projectedBalloonFields}<b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}${photoHtml}</div>`;
+    const detailsHtml = `<b>Nokta_Adi:</b> ${escapeXml(nameVal)}<br/>${projectedBalloonFields}<b>Enlem:</b> ${enlemVal}<br/><b>Boylam:</b> ${boylamVal}<br/><b>H-Ortometrik:</b> ${hOrtometrikVal}<br/><b>h-Elipsoid:</b> ${hElipsoidVal}<br/><b>Hassas_m:</b> ${hassasVal}<br/><b>Koor_Sis:</b> ${escapeXml(koorSisVal)}`;
+
+    let balloonBody: string;
+    if (photoRef) {
+      const dims = getBalloonPhotoDimensions(photoRef.width, photoRef.height);
+      const heightAttr = dims.height ? ` height="${dims.height}"` : '';
+      const heightStyle = dims.height ? `height:${dims.height}px;` : 'height:auto;';
+      balloonBody = `<table width="${dims.width}" cellpadding="0" cellspacing="0" border="0" style="width:${dims.width}px;border-collapse:collapse;font-family:sans-serif;font-size:13px;line-height:1.45;"><tr><td>${detailsHtml}</td></tr><tr><td style="padding-top:10px;"><img src="${photoRef.path}" width="${dims.width}"${heightAttr} style="width:${dims.width}px;${heightStyle}display:block;border-radius:6px;border:0;" alt="${escapeXml(nameVal)}" /></td></tr></table>`;
+    } else {
+      balloonBody = `<div style="font-family:sans-serif;font-size:13px;line-height:1.45;">${detailsHtml}</div>`;
+    }
 
     return `
     <Placemark>
@@ -155,6 +185,9 @@ export const generateKML = (
       <LabelStyle>
         <scale>0.9</scale>
       </LabelStyle>
+      <BalloonStyle>
+        <text><![CDATA[<h3 style="margin:0 0 8px 0;font-family:sans-serif;">$[name]</h3>$[description]]]></text>
+      </BalloonStyle>
     </Style>
 
     <Style id="accuracyCircleStyle">
@@ -221,7 +254,7 @@ const buildGoogleEarthPayload = async (locations: SavedLocation[]): Promise<{ bl
 
   if (photosMap.size > 0) {
     const zip = new JSZip();
-    const photoPathByPointId = new Map<string, string>();
+    const photoByPointId = new Map<string, KmlPhotoRef>();
     let photoIdx = 0;
 
     for (const loc of locations) {
@@ -231,11 +264,15 @@ const buildGoogleEarthPayload = async (locations: SavedLocation[]): Promise<{ bl
         const relPath = `files/pt_${photoIdx}_${sanitizeZipFilePart(loc.id)}.jpg`;
         const buffer = await record.blob.arrayBuffer();
         zip.file(relPath, buffer);
-        photoPathByPointId.set(loc.id, relPath);
+        photoByPointId.set(loc.id, {
+          path: relPath,
+          width: record.width,
+          height: record.height,
+        });
       }
     }
 
-    const kmlContent = generateKML(locations, projectName, photoPathByPointId);
+    const kmlContent = generateKML(locations, projectName, photoByPointId);
     zip.file('doc.kml', kmlContent);
 
     const mimeType = 'application/vnd.google-earth.kmz';
