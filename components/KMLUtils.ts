@@ -1,6 +1,5 @@
 import JSZip from 'jszip';
 import { SavedLocation } from '../types';
-import { BRAND_NAME, FULL_BRAND } from '../version';
 import { convertCoordinate } from '../utils/CoordinateUtils';
 import { getGeoidInfo } from './GeoidUtils';
 import { getPointPhotosByIds } from '../utils/idbStorage';
@@ -144,7 +143,6 @@ export const generateKML = (
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
     <name>${escapeXml(folderName)}</name>
-    <description>${FULL_BRAND} tarafından oluşturuldu.</description>
     
     <Style id="pointStyle">
       <IconStyle>
@@ -278,8 +276,8 @@ export const shareKML = async (locations: SavedLocation[]) => {
     try {
       await navigator.share({
         files: [file],
-        title: `${BRAND_NAME} Saha Verileri`,
-        text: `Google Earth için ${BRAND_NAME} tarafından hazırlanan veriler.`
+        title: 'Saha Verileri',
+        text: 'Google Earth için hazırlanan veriler.'
       });
     } catch (err) {
       console.error("Sharing failed", err);

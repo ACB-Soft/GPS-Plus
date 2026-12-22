@@ -874,8 +874,6 @@ export const trToEnMap: Record<string, string> = {
   "Uygulamanın akademik arka planını, istatistiksel ve jeodezik hesaplama yöntemlerini, TUSAGA-Aktif ve BÖHHBÜY uyumluluğunu içeren detaylı teknik rapor dökümanı.": "A comprehensive geodetic document drafting the mathematical formulations, statistical filtering models, 3D Helmert projections, and compliance with Turkish TUSAGA-Aktif & BÖHHBÜY national cadastral standards.",
   "Oturum": "Session",
   "Oturum No": "Session No",
-  "Parsel Sorgudan Yükle": "Load from Parcel Query",
-  "TKGM Ada / Parsel": "TKGM Block / Parcel",
   "Sorgu Yöntemi": "Query Method",
   "İdari Sorgu": "Administrative Query",
   "Konumumdan Bul": "Find at My Location",

@@ -224,13 +224,6 @@ export const CompactBottomInfoCard: React.FC<Props> = ({
               {geometry.name || t("Poligon Objesi")}
             </span>
           </div>
-          {geometry.parcelInfo && (
-            <div className="text-[10.5px] font-medium text-slate-500 pl-4.5 truncate">
-              {[geometry.parcelInfo.ilAd, geometry.parcelInfo.ilceAd, geometry.parcelInfo.mahalleAd].filter(Boolean).join(' · ')}
-              {geometry.parcelInfo.nitelik ? ` · ${geometry.parcelInfo.nitelik}` : ''}
-              {geometry.parcelInfo.alan ? ` · ${t("Tapu")}: ${geometry.parcelInfo.alan} m²` : ''}
-            </div>
-          )}
         </div>
 
         {/* 3. Satır: Yüzölçümü ve Köşe Sayısı Bilgisi */}
