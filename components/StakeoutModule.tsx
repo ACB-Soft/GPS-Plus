@@ -557,6 +557,9 @@ const MapTouchWrapper = ({
   );
 };
 
+// Feature flag: keep TKGM Parcel Query UI hidden while the legacy TKGM API is offline.
+const ENABLE_TKGM_PARCEL_QUERY = false;
+
 const StakeoutModule: React.FC<Props> = ({ onBack, initialPoint, settings, currentStep, onNavigate }) => {
   const { t } = useLanguage();
   const [view, setView] = useState<'MENU' | 'LIST' | 'MANUAL' | 'MAP' | 'ALL_MAP' | 'PARCEL_QUERY'>((currentStep as any) || (initialPoint ? 'MAP' : 'MENU'));
@@ -1220,15 +1223,17 @@ const StakeoutModule: React.FC<Props> = ({ onBack, initialPoint, settings, curre
                       />
                   </label>
 
-                  <button onClick={() => onNavigate('PARCEL_QUERY')} className="w-full py-2.5 md:py-3.5 px-5 bg-slate-100 rounded-3xl shadow-sm border border-slate-100 flex items-center gap-5 active:scale-[0.98] transition-all cursor-pointer">
-                    <div className="w-12 h-12 bg-teal-100 text-teal-600 rounded-2xl flex items-center justify-center shrink-0">
-                      <i className="fas fa-draw-polygon text-xl"></i>
-                    </div>
-                    <div className="text-left">
-                      <span className="font-black text-slate-900 block">{t("Parsel Sorgudan Yükle")}</span>
-                      <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">{t("TKGM Ada / Parsel")}</span>
-                    </div>
-                  </button>
+                  {ENABLE_TKGM_PARCEL_QUERY && (
+                    <button onClick={() => onNavigate('PARCEL_QUERY')} className="w-full py-2.5 md:py-3.5 px-5 bg-slate-100 rounded-3xl shadow-sm border border-slate-100 flex items-center gap-5 active:scale-[0.98] transition-all cursor-pointer">
+                      <div className="w-12 h-12 bg-teal-100 text-teal-600 rounded-2xl flex items-center justify-center shrink-0">
+                        <i className="fas fa-draw-polygon text-xl"></i>
+                      </div>
+                      <div className="text-left">
+                        <span className="font-black text-slate-900 block">{t("Parsel Sorgudan Yükle")}</span>
+                        <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">{t("TKGM Ada / Parsel")}</span>
+                      </div>
+                    </button>
+                  )}
   
                   <button onClick={() => onNavigate('LIST')} className="w-full py-2.5 md:py-3.5 px-5 bg-slate-100 rounded-3xl shadow-sm border border-slate-100 flex items-center gap-5 active:scale-[0.98] transition-all">
                     <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center shrink-0">
@@ -1943,8 +1948,8 @@ const StakeoutModule: React.FC<Props> = ({ onBack, initialPoint, settings, curre
                       </button>
                     </div>
 
-                    {/* Add New Project (KML/KMZ) & Parcel Query Buttons */}
-                    <div className="grid grid-cols-2 gap-1.5">
+                    {/* Add New Project (KML/KMZ) & optional Parcel Query Buttons */}
+                    <div className={`grid ${ENABLE_TKGM_PARCEL_QUERY ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
                       <label className="flex items-center justify-center gap-1.5 py-2 px-2.5 bg-indigo-50 hover:bg-indigo-100/90 text-indigo-700 border border-indigo-200/80 rounded-xl text-[11px] font-bold transition-all active:scale-[0.98] cursor-pointer shadow-2xs">
                         <i className="fas fa-plus-circle text-xs"></i>
                         <span className="truncate">{t("KML/KMZ Ekle")}</span>
@@ -1958,17 +1963,19 @@ const StakeoutModule: React.FC<Props> = ({ onBack, initialPoint, settings, curre
                           className="hidden" 
                         />
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowProjectLayersMenu(false);
-                          onNavigate('PARCEL_QUERY');
-                        }}
-                        className="flex items-center justify-center gap-1.5 py-2 px-2.5 bg-teal-50 hover:bg-teal-100/90 text-teal-700 border border-teal-200/80 rounded-xl text-[11px] font-bold transition-all active:scale-[0.98] cursor-pointer shadow-2xs"
-                      >
-                        <i className="fas fa-draw-polygon text-xs"></i>
-                        <span className="truncate">{t("Parsel Sorgula")}</span>
-                      </button>
+                      {ENABLE_TKGM_PARCEL_QUERY && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowProjectLayersMenu(false);
+                            onNavigate('PARCEL_QUERY');
+                          }}
+                          className="flex items-center justify-center gap-1.5 py-2 px-2.5 bg-teal-50 hover:bg-teal-100/90 text-teal-700 border border-teal-200/80 rounded-xl text-[11px] font-bold transition-all active:scale-[0.98] cursor-pointer shadow-2xs"
+                        >
+                          <i className="fas fa-draw-polygon text-xs"></i>
+                          <span className="truncate">{t("Parsel Sorgula")}</span>
+                        </button>
+                      )}
                     </div>
 
                     {/* Quick Visibility Controls */}
