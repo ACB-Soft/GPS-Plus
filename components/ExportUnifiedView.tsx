@@ -184,30 +184,6 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
         </button>
 
         <button 
-          onClick={handlePhotosZipExport} 
-          disabled={!hasSelection || !hasPhotosInSelection || isExportingPhotos} 
-          className={`w-full h-[48px] md:h-[56px] px-4 md:px-5 text-white rounded-lg md:rounded-xl font-black text-[13px] md:text-sm uppercase flex items-center gap-3.5 transition-all duration-300 ${
-            hasSelection && hasPhotosInSelection && !isExportingPhotos
-              ? 'bg-orange-700 hover:bg-orange-800 shadow-md shadow-orange-950/15 active:scale-[0.98] cursor-pointer'
-              : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
-          }`}
-        >
-          <div className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-white/15 flex items-center justify-center backdrop-blur-md border border-white/25 shrink-0">
-            <i className={`fas ${isExportingPhotos ? 'fa-spinner fa-spin' : 'fa-file-zipper'} text-base md:text-lg`}></i>
-          </div>
-          <div className="flex flex-col items-start text-left min-w-0">
-            <span className="tracking-tight leading-tight whitespace-nowrap truncate max-w-full">
-              {isExportingPhotos ? t("ZIP Hazırlanıyor...") : t("Fotoğraf Aktar (.ZIP)")}
-            </span>
-            {hasSelection && !isExportingPhotos && (
-              <span className={`text-[9.5px] leading-tight font-bold tracking-wide normal-case tabular-nums ${hasPhotosInSelection ? 'text-orange-100' : 'text-slate-600'}`}>
-                {hasPhotosInSelection ? `${projectPhotoCount} ${t("Fotoğraf")}` : t("Bu projede fotoğraf yok")}
-              </span>
-            )}
-          </div>
-        </button>
-
-        <button 
           onClick={handlePointReportPdfExport} 
           disabled={!hasSelection || !hasPointsInSelection || isExportingPdf} 
           className={`w-full h-[48px] md:h-[56px] px-4 md:px-5 text-white rounded-lg md:rounded-xl font-black text-[13px] md:text-sm uppercase flex items-center gap-3.5 transition-all duration-300 ${
@@ -226,6 +202,30 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
             {hasSelection && !isExportingPdf && (
               <span className={`text-[9.5px] leading-tight font-bold tracking-wide normal-case tabular-nums ${hasPointsInSelection ? 'text-rose-100' : 'text-slate-600'}`}>
                 {hasPointsInSelection ? `${filteredPoints.length} ${t("Nokta")} · ${Math.ceil(filteredPoints.length / 3)} ${t("Sayfa")}` : t("Bu projede nokta yok")}
+              </span>
+            )}
+          </div>
+        </button>
+
+        <button 
+          onClick={handlePhotosZipExport} 
+          disabled={!hasSelection || !hasPhotosInSelection || isExportingPhotos} 
+          className={`w-full h-[48px] md:h-[56px] px-4 md:px-5 text-white rounded-lg md:rounded-xl font-black text-[13px] md:text-sm uppercase flex items-center gap-3.5 transition-all duration-300 ${
+            hasSelection && hasPhotosInSelection && !isExportingPhotos
+              ? 'bg-orange-700 hover:bg-orange-800 shadow-md shadow-orange-950/15 active:scale-[0.98] cursor-pointer'
+              : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
+          }`}
+        >
+          <div className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-white/15 flex items-center justify-center backdrop-blur-md border border-white/25 shrink-0">
+            <i className={`fas ${isExportingPhotos ? 'fa-spinner fa-spin' : 'fa-file-zipper'} text-base md:text-lg`}></i>
+          </div>
+          <div className="flex flex-col items-start text-left min-w-0">
+            <span className="tracking-tight leading-tight whitespace-nowrap truncate max-w-full">
+              {isExportingPhotos ? t("ZIP Hazırlanıyor...") : t("Fotoğraf Aktar (.ZIP)")}
+            </span>
+            {hasSelection && !isExportingPhotos && (
+              <span className={`text-[9.5px] leading-tight font-bold tracking-wide normal-case tabular-nums ${hasPhotosInSelection ? 'text-orange-100' : 'text-slate-600'}`}>
+                {hasPhotosInSelection ? `${projectPhotoCount} ${t("Fotoğraf")}` : t("Bu projede fotoğraf yok")}
               </span>
             )}
           </div>
