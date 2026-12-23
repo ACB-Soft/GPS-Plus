@@ -701,7 +701,7 @@ const GPSCapture: React.FC<Props> = ({ onComplete, onCancel, isContinuing = fals
     <div className="w-full flex flex-col bg-slate-200 animate-in h-full relative overflow-y-auto no-scrollbar">
       <Header title={t("Ölçüm Yap")} />
       
-      <div className="w-full px-6 pt-4 mx-auto">
+      <div className="w-full flex-1 flex flex-col justify-between px-6 pt-4 pb-2 mx-auto">
         <div className="max-w-sm mx-auto w-full space-y-4">
           <button onClick={() => { setIsNewProject(true); setFolderName(''); onNavigate('FORM'); }} className="w-full py-3 md:py-4 px-5 bg-slate-100 rounded-3xl shadow-md border border-slate-100 text-left active:scale-[0.97] transition-all flex items-center gap-5">
             <div className="w-10 h-10 md:w-12 md:h-12 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center shrink-0"><i className="fas fa-folder-plus text-xl"></i></div>
@@ -711,6 +711,13 @@ const GPSCapture: React.FC<Props> = ({ onComplete, onCancel, isContinuing = fals
             <div className="w-10 h-10 md:w-12 md:h-12 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center shrink-0"><i className="fas fa-folder-open text-xl"></i></div>
             <span className="font-black text-lg text-slate-900">{t("Mevcut Proje Seç")}</span>
           </button>
+        </div>
+
+        <div className="max-w-sm mx-auto w-full pt-6">
+          <p className="pt-3 border-t border-slate-300/60 px-1 text-[10px] leading-relaxed text-slate-500 text-justify">
+            <span className="font-bold text-slate-600">{t("Sorumluluk Reddi")}:</span>{' '}
+            {t("Uygulama tarafından sağlanan verilerin doğruluğu ve hassasiyeti, mobil cihazınızın donanımsal (GPS/GNSS) alıcı kapasitesine, uydu görünürlüğüne ve çevresel faktörlere bağlıdır. Uygulama, profesyonel jeodezik ekipmanların yerini tutmaz. Elde edilen verilerin kritik mühendislik projelerinde kullanılmadan önce profesyonel ekipmanlarla doğrulanması önerilir. Oluşabilecek hatalardan veya veri kayıplarından yazılım geliştiricisi sorumlu tutulamaz.")}
+          </p>
         </div>
       </div>
       <GlobalFooter />
