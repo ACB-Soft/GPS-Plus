@@ -8,7 +8,7 @@ export interface SatelliteSnapshotResult {
 
 const TILE_SIZE = 256;
 const OUTPUT_SIZE_PX = 760;
-const COVERAGE_METERS = 500;
+const COVERAGE_METERS = 250;
 const HALF_COVERAGE_METERS = COVERAGE_METERS / 2;
 
 const latLngToWorldPixel = (lat: number, lng: number, zoom: number): { x: number; y: number } => {
@@ -26,10 +26,10 @@ const getMetersPerPixel = (lat: number, zoom: number): number => {
 };
 
 const chooseOptimalZoom = (lat: number): number => {
-  // Aim for >= 760px raw coverage for crisp print downsampling while capping tile fetches
+  // Zoom 18 gives crisp ~0.45 m/px coverage everywhere with reliable rural/urban availability
   for (let z = 18; z >= 15; z -= 1) {
     const rawPx = COVERAGE_METERS / getMetersPerPixel(lat, z);
-    if (rawPx <= TILE_SIZE * 5.2) {
+    if (rawPx <= TILE_SIZE * 4.5) {
       return z;
     }
   }
@@ -149,12 +149,26 @@ const drawOfflineGridBackground = (ctx: CanvasRenderingContext2D, size: number) 
   ctx.fillStyle = '#F1F5F9';
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle 50m minor grid (10 divisions across 500m)
-  const step50 = size / 10;
+  // Subtle 25m minor grid (10 divisions across 250m)
+  const step25 = size / 10;
   ctx.strokeStyle = '#E2E8F0';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 1; i < 10; i += 1) {
+    const p = i * step25;
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, size);
+    ctx.moveTo(0, p);
+    ctx.lineTo(size, p);
+  }
+  ctx.stroke();
+
+  // Stronger 50m major grid (5 divisions across 250m)
+  const step50 = size / 5;
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let i = 1; i < 5; i += 1) {
     const p = i * step50;
     ctx.moveTo(p, 0);
     ctx.lineTo(p, size);
@@ -163,27 +177,13 @@ const drawOfflineGridBackground = (ctx: CanvasRenderingContext2D, size: number) 
   }
   ctx.stroke();
 
-  // Stronger 100m major grid
-  const step100 = size / 5;
-  ctx.strokeStyle = '#CBD5E1';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  for (let i = 1; i < 5; i += 1) {
-    const p = i * step100;
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, size);
-    ctx.moveTo(0, p);
-    ctx.lineTo(size, p);
-  }
-  ctx.stroke();
-
-  // Reference concentric circles (100m and 200m radii)
+  // Reference concentric circles (50m and 100m radii)
   const c = size / 2;
   ctx.save();
   ctx.strokeStyle = 'rgba(71, 85, 105, 0.25)';
   ctx.setLineDash([6, 6]);
   ctx.lineWidth = 1.5;
-  for (const radiusMeters of [100, 200]) {
+  for (const radiusMeters of [50, 100]) {
     const r = (radiusMeters / COVERAGE_METERS) * size;
     ctx.beginPath();
     ctx.arc(c, c, r, 0, Math.PI * 2);
@@ -192,52 +192,47 @@ const drawOfflineGridBackground = (ctx: CanvasRenderingContext2D, size: number) 
   ctx.restore();
 };
 
-const drawCenterCrosshair = (ctx: CanvasRenderingContext2D, size: number) => {
+const drawAccuracyCircle = (
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  accuracyMeters?: number
+) => {
   const c = size / 2;
-  const ringRadius = 18;
-  const tickOuter = 44;
-
   ctx.save();
-  ctx.lineCap = 'round';
 
-  // White contrast halo
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.arc(c, c, ringRadius, 0, Math.PI * 2);
-  ctx.moveTo(c - tickOuter, c);
-  ctx.lineTo(c - ringRadius - 2, c);
-  ctx.moveTo(c + ringRadius + 2, c);
-  ctx.lineTo(c + tickOuter, c);
-  ctx.moveTo(c, c - tickOuter);
-  ctx.lineTo(c, c - ringRadius - 2);
-  ctx.moveTo(c, c + ringRadius + 2);
-  ctx.lineTo(c, c + tickOuter);
-  ctx.stroke();
+  if (accuracyMeters && accuracyMeters > 0 && !isNaN(accuracyMeters)) {
+    const rawRadiusPx = (accuracyMeters / COVERAGE_METERS) * size;
+    const clampedRadiusPx = Math.max(8, rawRadiusPx);
 
-  // Crisp red engineering crosshair
-  ctx.strokeStyle = '#DC2626';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.arc(c, c, ringRadius, 0, Math.PI * 2);
-  ctx.moveTo(c - tickOuter, c);
-  ctx.lineTo(c - ringRadius - 2, c);
-  ctx.moveTo(c + ringRadius + 2, c);
-  ctx.lineTo(c + tickOuter, c);
-  ctx.moveTo(c, c - tickOuter);
-  ctx.lineTo(c, c - ringRadius - 2);
-  ctx.moveTo(c, c + ringRadius + 2);
-  ctx.lineTo(c, c + tickOuter);
-  ctx.stroke();
+    // Translucent accuracy circle fill (matching app KML blue accuracy circle)
+    ctx.fillStyle = 'rgba(59, 130, 246, 0.22)';
+    ctx.beginPath();
+    ctx.arc(c, c, clampedRadiusPx, 0, Math.PI * 2);
+    ctx.fill();
 
-  // Tiny center pin dot
+    // Subtle white outer halo for visibility over dark terrain
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(c, c, clampedRadiusPx, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Crisp blue accuracy boundary stroke
+    ctx.strokeStyle = '#2563EB';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(c, c, clampedRadiusPx, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Exact center coordinate marker dot
   ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
-  ctx.arc(c, c, 5, 0, Math.PI * 2);
+  ctx.arc(c, c, 7.5, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#DC2626';
+  ctx.fillStyle = '#2563EB';
   ctx.beginPath();
-  ctx.arc(c, c, 3.2, 0, Math.PI * 2);
+  ctx.arc(c, c, 4.8, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
@@ -293,11 +288,10 @@ const drawNorthArrow = (ctx: CanvasRenderingContext2D, size: number, label: stri
 };
 
 const drawScaleBar = (ctx: CanvasRenderingContext2D, size: number) => {
-  const barMeters = 100;
-  const barWidth = (barMeters / COVERAGE_METERS) * size; // Exact 20% of 500m frame
+  const barMeters = 50;
+  const barWidth = (barMeters / COVERAGE_METERS) * size; // Exact 20% of 250m frame
   const halfWidth = barWidth / 2;
   const padX = 16;
-  const padY = 12;
   const panelX = 16;
   const panelW = barWidth + padX * 2;
   const panelH = 44;
@@ -330,9 +324,9 @@ const drawScaleBar = (ctx: CanvasRenderingContext2D, size: number) => {
   ctx.textAlign = 'left';
   ctx.fillText('0', barX, barY - 4);
   ctx.textAlign = 'center';
-  ctx.fillText('50', barX + halfWidth, barY - 4);
+  ctx.fillText('25', barX + halfWidth, barY - 4);
   ctx.textAlign = 'right';
-  ctx.fillText('100 m', barX + barWidth, barY - 4);
+  ctx.fillText('50 m', barX + barWidth, barY - 4);
 
   ctx.restore();
 };
@@ -394,7 +388,8 @@ const runWithConcurrency = async <T, R>(
 export const generateSatelliteSnapshot = async (
   lat: number,
   lng: number,
-  lang: string = 'TR'
+  lang: string = 'TR',
+  accuracyMeters?: number
 ): Promise<SatelliteSnapshotResult> => {
   const canvas = document.createElement('canvas');
   canvas.width = OUTPUT_SIZE_PX;
@@ -474,7 +469,7 @@ export const generateSatelliteSnapshot = async (
   }
 
   // Draw crisp cartographic overlays on top
-  drawCenterCrosshair(ctx, OUTPUT_SIZE_PX);
+  drawAccuracyCircle(ctx, OUTPUT_SIZE_PX, accuracyMeters);
   drawNorthArrow(ctx, OUTPUT_SIZE_PX, lang === 'EN' ? 'N' : 'K');
   drawScaleBar(ctx, OUTPUT_SIZE_PX);
   drawAttribution(ctx, OUTPUT_SIZE_PX, source, lang);

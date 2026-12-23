@@ -398,7 +398,6 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
   const rightMeta = el('div', {
     display: 'flex',
     alignItems: 'center',
-    gap: '8px',
     fontSize: '10px',
     color: '#475569',
     whiteSpace: 'nowrap',
@@ -406,21 +405,7 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
   });
 
   const metaDate = el('span', { fontVariantNumeric: 'tabular-nums', fontWeight: '500' }, item.dateTimeLabel);
-  const sep1 = el('span', { color: '#CBD5E1' }, '·');
-  const metaRel = el(
-    'span',
-    {
-      fontSize: '9.5px',
-      fontWeight: '700',
-      letterSpacing: '0.03em',
-      color: item.reliabilityColor,
-    },
-    item.reliabilityLabel
-  );
-
   rightMeta.appendChild(metaDate);
-  rightMeta.appendChild(sep1);
-  rightMeta.appendChild(metaRel);
 
   header.appendChild(leftTitle);
   header.appendChild(rightMeta);
@@ -548,14 +533,14 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
 
   const sourceCaption =
     item.snapshot.source === 'google'
-      ? '500 m × 500 m'
+      ? '250 m × 250 m'
       : item.snapshot.source === 'esri'
         ? isEN
-          ? '500 m × 500 m · Fallback'
-          : '500 m × 500 m · Yedek'
+          ? '250 m × 250 m · Fallback'
+          : '250 m × 250 m · Yedek'
         : isEN
-          ? '500 m × 500 m · Offline grid'
-          : '500 m × 500 m · Çevrimdışı';
+          ? '250 m × 250 m · Offline grid'
+          : '250 m × 250 m · Çevrimdışı';
 
   colMap.appendChild(
     el(
@@ -671,12 +656,19 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
 
   const metaGrid = el('div', {
     display: 'grid',
-    gridTemplateColumns: '0.85fr 0.85fr 1.1fr 1.25fr 0.95fr',
-    gap: '10px',
+    gridTemplateColumns: '0.82fr 0.82fr 1.05fr 1.12fr 0.78fr 1.05fr',
+    gap: '8px',
   });
 
   metaGrid.appendChild(createMetaCell(isEN ? 'Horiz. Acc.' : 'Yatay Hass.', item.horizAccText, true));
   metaGrid.appendChild(createMetaCell(isEN ? 'Vert. Acc.' : 'Düşey Hass.', item.vertAccText, true));
+  const relCell = createMetaCell(isEN ? 'Reliability' : 'Güvenilirlik', item.reliabilityLabel);
+  const relValueEl = relCell.children[1] as HTMLElement | undefined;
+  if (relValueEl) {
+    relValueEl.style.color = item.reliabilityColor;
+    relValueEl.style.fontWeight = '700';
+  }
+  metaGrid.appendChild(relCell);
   metaGrid.appendChild(createMetaCell(isEN ? 'Duration / Samples' : 'Süre / Örnek', item.durationSamplesText, true));
   metaGrid.appendChild(createMetaCell(isEN ? 'Geoid Model' : 'Jeoid Modeli', item.geoidModel));
   metaGrid.appendChild(createMetaCell(isEN ? 'Method' : 'Hesap Yöntemi', item.methodText));
@@ -987,7 +979,9 @@ export const downloadPointReportPDF = async (
     const gnssLabelLocalized = isEN ? (loc.gnssOnlyMode ? 'GNSS Only' : 'GNSS/Net') : gnssLabel;
     const deviceText = loc.deviceOS ? `${loc.deviceOS} · ${gnssLabelLocalized}` : gnssLabelLocalized;
 
-    const snapshot = await generateSatelliteSnapshot(loc.lat, loc.lng, lang);
+    const horizAcc = loc.accuracy || loc.accuracyLimit || 0;
+    const vertAcc = loc.altitudeAccuracy;
+    const snapshot = await generateSatelliteSnapshot(loc.lat, loc.lng, lang, horizAcc);
 
     const photoRecord = photosMap.get(loc.id);
     let photoDataUrl: string | null = null;
@@ -1004,8 +998,6 @@ export const downloadPointReportPDF = async (
       }
     }
 
-    const horizAcc = loc.accuracy || loc.accuracyLimit || 0;
-    const vertAcc = loc.altitudeAccuracy;
     const reliability = getPointReliability(loc, isEN);
 
     preparedPoints.push({
