@@ -1,5 +1,4 @@
 import { jsPDF } from 'jspdf';
-import { toJpeg } from 'html-to-image';
 import { AppSettings, PointPhotoRecord, SavedLocation } from '../types';
 import { convertCoordinate, getSystemDisplayLabel } from '../utils/CoordinateUtils';
 import { getEllipsoidalHeight, getGeoidInfo } from './GeoidUtils';
@@ -8,10 +7,24 @@ import { buildExportFileName } from '../utils/exportFileName';
 import { generateSatelliteSnapshot, SatelliteSnapshotResult } from '../utils/satelliteSnapshot';
 import { calculateMaxDistance } from '../utils/MathUtils';
 
-const A4_WIDTH_PX = 794;
-const A4_HEIGHT_PX = 1123;
 const A4_WIDTH_MM = 210;
 const A4_HEIGHT_MM = 297;
+const MARGIN_X = 10;
+const CONTENT_W = A4_WIDTH_MM - MARGIN_X * 2; // 190 mm
+const CARD_H = 124;
+const CARD_GAP = 5;
+const CARDS_START_Y = 20.5;
+const INNER_PAD_X = 4.5;
+const INNER_X = MARGIN_X + INNER_PAD_X; // 14.5 mm
+const INNER_W = CONTENT_W - INNER_PAD_X * 2; // 181 mm
+const COL_GAP = 3.5;
+const COL1_W = 60;
+const COL_IMG_SIZE = 57; // 60 + 3.5 + 57 + 3.5 + 57 = 181 mm
+const COL2_X = INNER_X + COL1_W + COL_GAP; // 78 mm
+const COL3_X = COL2_X + COL_IMG_SIZE + COL_GAP; // 138.5 mm
+
+const FONT_SANS = 'ReportSans';
+const FONT_MONO = 'ReportMono';
 
 const DISCLAIMER_TR =
   'Sorumluluk Reddi: Uygulama tarafından sağlanan verilerin doğruluğu ve hassasiyeti, mobil cihazınızın donanımsal (GPS/GNSS) alıcı kapasitesine, uydu görünürlüğüne ve çevresel faktörlere bağlıdır. Uygulama, profesyonel jeodezik ekipmanların yerini tutmaz. Elde edilen verilerin kritik mühendislik projelerinde kullanılmadan önce profesyonel ekipmanlarla doğrulanması önerilir. Oluşabilecek hatalardan veya veri kayıplarından yazılım geliştiricisi sorumlu tutulamaz.';
@@ -29,6 +42,13 @@ const METHOD_LABELS: Record<string, { TR: string; EN: string }> = {
   OPTIMAL_S: { TR: 'Optimal S', EN: 'Optimal S' },
   KMEANS_4: { TR: 'K-Means (4 Küme)', EN: 'K-Means (4 Cluster)' },
 };
+
+interface NormalizedPhoto {
+  dataUrl: string;
+  width: number;
+  height: number;
+  origDimsText: string | null;
+}
 
 interface PreparedPointData {
   index: number;
@@ -53,16 +73,141 @@ interface PreparedPointData {
   deviceText: string;
   noteText: string;
   reliabilityLabel: string;
-  reliabilityColor: string;
+  reliabilityRgb: [number, number, number];
   snapshot: SatelliteSnapshotResult;
-  photoDataUrl: string | null;
-  photoDimsText: string | null;
+  photo: NormalizedPhoto | null;
 }
+
+interface EmbeddedFonts {
+  sansRegular: string;
+  sansBold: string;
+  monoRegular: string;
+  monoBold: string;
+}
+
+let cachedFontsPromise: Promise<EmbeddedFonts> | null = null;
+
+const arrayBufferToBase64 = (buffer: ArrayBuffer): string => {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+};
+
+const fetchFontBase64 = async (relativePath: string): Promise<string> => {
+  const url = new URL(relativePath, document.baseURI).href;
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Failed to load PDF font: ${relativePath}`);
+  }
+  const buffer = await resp.arrayBuffer();
+  return arrayBufferToBase64(buffer);
+};
+
+const loadEmbeddedFonts = (): Promise<EmbeddedFonts> => {
+  if (!cachedFontsPromise) {
+    cachedFontsPromise = Promise.all([
+      fetchFontBase64('./fonts/LiberationSans-Regular.ttf'),
+      fetchFontBase64('./fonts/LiberationSans-Bold.ttf'),
+      fetchFontBase64('./fonts/JetBrainsMono-Regular.ttf'),
+      fetchFontBase64('./fonts/JetBrainsMono-Bold.ttf'),
+    ])
+      .then(([sansRegular, sansBold, monoRegular, monoBold]) => ({
+        sansRegular,
+        sansBold,
+        monoRegular,
+        monoBold,
+      }))
+      .catch((err) => {
+        cachedFontsPromise = null;
+        throw err;
+      });
+  }
+  return cachedFontsPromise;
+};
+
+const registerFonts = (pdf: jsPDF, fonts: EmbeddedFonts) => {
+  pdf.addFileToVFS('LiberationSans-Regular.ttf', fonts.sansRegular);
+  pdf.addFont('LiberationSans-Regular.ttf', FONT_SANS, 'normal');
+
+  pdf.addFileToVFS('LiberationSans-Bold.ttf', fonts.sansBold);
+  pdf.addFont('LiberationSans-Bold.ttf', FONT_SANS, 'bold');
+
+  pdf.addFileToVFS('JetBrainsMono-Regular.ttf', fonts.monoRegular);
+  pdf.addFont('JetBrainsMono-Regular.ttf', FONT_MONO, 'normal');
+
+  pdf.addFileToVFS('JetBrainsMono-Bold.ttf', fonts.monoBold);
+  pdf.addFont('JetBrainsMono-Bold.ttf', FONT_MONO, 'bold');
+};
+
+const normalizePhotoForPdf = (record: PointPhotoRecord): Promise<NormalizedPhoto | null> => {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(record.blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const natW = img.naturalWidth || record.width || 0;
+        const natH = img.naturalHeight || record.height || 0;
+        if (natW <= 0 || natH <= 0) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(null);
+          return;
+        }
+
+        // Normalize orientation & format to JPEG so jsPDF embeds cleanly on iOS/Android/Desktop
+        const maxSide = 1280;
+        const scale = Math.min(1, maxSide / Math.max(natW, natH));
+        const targetW = Math.max(1, Math.round(natW * scale));
+        const targetH = Math.max(1, Math.round(natH * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(null);
+          return;
+        }
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        URL.revokeObjectURL(objectUrl);
+
+        resolve({
+          dataUrl,
+          width: targetW,
+          height: targetH,
+          origDimsText:
+            record.width > 0 && record.height > 0
+              ? `${record.width} × ${record.height} px`
+              : `${natW} × ${natH} px`,
+        });
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
+};
 
 const getPointReliability = (
   loc: SavedLocation,
   isEN: boolean
-): { label: string; color: string } => {
+): { label: string; rgb: [number, number, number] } => {
   const samples = loc.samples || [];
   const avgSensorAcc =
     samples.length > 0
@@ -74,41 +219,19 @@ const getPointReliability = (
   if (avgSensorAcc > 20 || maxSpread > 20 || maxSpread > avgSensorAcc * 3) {
     return {
       label: isEN ? 'UNRELIABLE' : 'GÜVENSİZ',
-      color: '#B91C1C',
+      rgb: [185, 28, 28], // #B91C1C
     };
   }
   if (avgSensorAcc <= 10 && maxSpread <= 5 && samplesCount >= 15 && maxSpread <= avgSensorAcc) {
     return {
       label: isEN ? 'RELIABLE' : 'GÜVENLİ',
-      color: '#047857',
+      rgb: [4, 120, 87], // #047857
     };
   }
   return {
     label: isEN ? 'MEDIUM RELIABILITY' : 'ORTA GÜVEN',
-    color: '#B45309',
+    rgb: [180, 83, 9], // #B45309
   };
-};
-
-const el = <K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  styles: Partial<CSSStyleDeclaration>,
-  text?: string
-): HTMLElementTagNameMap[K] => {
-  const node = document.createElement(tag);
-  Object.assign(node.style, styles);
-  if (text !== undefined) {
-    node.textContent = text;
-  }
-  return node;
-};
-
-const blobToDataUrl = (blob: Blob): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(reader.error || new Error('Failed to read photo blob'));
-    reader.readAsDataURL(blob);
-  });
 };
 
 const formatDateTime = (timestamp: number, lang: string): string => {
@@ -130,406 +253,300 @@ const resolveITRFSystem = (loc: SavedLocation, settings: AppSettings): string =>
   return 'ITRF96_3';
 };
 
-const waitForImages = async (container: HTMLElement): Promise<void> => {
-  const imgs = Array.from(container.querySelectorAll('img'));
-  await Promise.all(
-    imgs.map(async (img) => {
-      if (!img.complete) {
-        await new Promise<void>((resolve) => {
-          img.addEventListener('load', () => resolve(), { once: true });
-          img.addEventListener('error', () => resolve(), { once: true });
-        });
-      }
-      if (typeof img.decode === 'function') {
-        try {
-          await img.decode();
-        } catch {
-          // Ignore decode failures for broken fallback slots
-        }
-      }
-    })
-  );
+const truncateToWidth = (pdf: jsPDF, text: string, maxWidth: number): string => {
+  if (!text) return '';
+  if (pdf.getTextWidth(text) <= maxWidth) return text;
+  const ellipsis = '…';
+  let trimmed = text;
+  while (trimmed.length > 1 && pdf.getTextWidth(trimmed + ellipsis) > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return trimmed.trimEnd() + ellipsis;
 };
 
-const createLedgerSectionTitle = (title: string): HTMLElement => {
-  return el(
-    'div',
-    {
-      fontSize: '8.5px',
-      fontWeight: '700',
-      letterSpacing: '0.06em',
-      textTransform: 'uppercase',
-      color: '#1E3A5F',
-      marginBottom: '4px',
-    },
-    title
-  );
+const upperCaseLabel = (text: string, isEN: boolean): string =>
+  text.toLocaleUpperCase(isEN ? 'en-US' : 'tr-TR');
+
+const drawLedgerSectionTitle = (pdf: jsPDF, title: string, x: number, y: number, isEN: boolean) => {
+  pdf.setFont(FONT_SANS, 'bold');
+  pdf.setFontSize(6.6);
+  pdf.setTextColor(30, 58, 95); // #1E3A5F
+  pdf.text(upperCaseLabel(title, isEN), x, y);
 };
 
-const createLedgerRow = (label: string, value: string, sub?: string): HTMLElement => {
-  const row = el('div', {
-    display: 'flex',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: '8px',
-    padding: '2.5px 0',
-  });
+const drawLedgerRow = (
+  pdf: jsPDF,
+  label: string,
+  value: string,
+  x: number,
+  y: number,
+  width: number,
+  unit?: string
+) => {
+  pdf.setFont(FONT_SANS, 'normal');
+  pdf.setFontSize(7.6);
+  pdf.setTextColor(71, 85, 105); // #475569
+  pdf.text(label, x, y);
 
-  const labelEl = el(
-    'span',
-    {
-      fontSize: '9.5px',
-      fontWeight: '500',
-      color: '#475569',
-      whiteSpace: 'nowrap',
-      flexShrink: '0',
-    },
-    label
-  );
+  const rightX = x + width;
+  let valueRightX = rightX;
 
-  const valueWrap = el('div', {
-    display: 'flex',
-    alignItems: 'baseline',
-    gap: '3px',
-    textAlign: 'right',
-    minWidth: '0',
-  });
-
-  const valueEl = el(
-    'span',
-    {
-      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
-      fontSize: '10.5px',
-      fontWeight: '600',
-      color: '#0F172A',
-      fontVariantNumeric: 'tabular-nums',
-      letterSpacing: '-0.02em',
-      whiteSpace: 'nowrap',
-    },
-    value
-  );
-
-  valueWrap.appendChild(valueEl);
-
-  if (sub) {
-    const subEl = el(
-      'span',
-      {
-        fontSize: '8px',
-        fontWeight: '600',
-        color: '#64748B',
-        whiteSpace: 'nowrap',
-      },
-      sub
-    );
-    valueWrap.appendChild(subEl);
+  if (unit) {
+    pdf.setFont(FONT_SANS, 'bold');
+    pdf.setFontSize(6.2);
+    pdf.setTextColor(100, 116, 139); // #64748B
+    pdf.text(unit, rightX, y, { align: 'right' });
+    valueRightX = rightX - pdf.getTextWidth(unit) - 0.9;
   }
 
-  row.appendChild(labelEl);
-  row.appendChild(valueWrap);
-  return row;
+  pdf.setFont(FONT_MONO, 'bold');
+  pdf.setFontSize(8);
+  pdf.setTextColor(15, 23, 42); // #0F172A
+  pdf.text(value, valueRightX, y, { align: 'right' });
 };
 
-const createMetaCell = (label: string, value: string, isMono = false): HTMLElement => {
-  const cell = el('div', {
-    minWidth: '0',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
-  });
+const drawMetaCell = (
+  pdf: jsPDF,
+  label: string,
+  value: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  opts?: { isMono?: boolean; color?: [number, number, number]; isEN?: boolean }
+) => {
+  pdf.setFont(FONT_SANS, 'bold');
+  pdf.setFontSize(6);
+  pdf.setTextColor(100, 116, 139); // #64748B
+  pdf.text(truncateToWidth(pdf, upperCaseLabel(label, Boolean(opts?.isEN)), maxWidth), x, y);
 
-  const lbl = el(
-    'span',
-    {
-      fontSize: '8px',
-      fontWeight: '700',
-      letterSpacing: '0.05em',
-      textTransform: 'uppercase',
-      color: '#64748B',
-      whiteSpace: 'nowrap',
-    },
-    label
-  );
-
-  const val = el(
-    'span',
-    {
-      fontFamily: isMono
-        ? '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace'
-        : '"Plus Jakarta Sans", system-ui, sans-serif',
-      fontSize: '10px',
-      fontWeight: '600',
-      color: '#0F172A',
-      fontVariantNumeric: 'tabular-nums',
-      lineHeight: '1.25',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap',
-    },
-    value
-  );
-
-  cell.appendChild(lbl);
-  cell.appendChild(val);
-  return cell;
+  pdf.setFont(opts?.isMono ? FONT_MONO : FONT_SANS, 'bold');
+  pdf.setFontSize(7.6);
+  const rgb = opts?.color ?? [15, 23, 42];
+  pdf.setTextColor(rgb[0], rgb[1], rgb[2]);
+  pdf.text(truncateToWidth(pdf, value, maxWidth), x, y + 4.3);
 };
 
-const createEmptyPhotoPlaceholder = (lang: string): HTMLElement => {
-  const box = el('div', {
-    width: '218px',
-    height: '218px',
-    border: '1px dashed #CBD5E1',
-    backgroundColor: '#F8FAFC',
-    borderRadius: '4px',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: '8px',
-    boxSizing: 'border-box',
-  });
+const drawEmptyPhotoPlaceholder = (pdf: jsPDF, x: number, y: number, size: number, isEN: boolean) => {
+  pdf.setFillColor(248, 250, 252); // #F8FAFC
+  pdf.setDrawColor(203, 213, 225); // #CBD5E1
+  pdf.setLineWidth(0.3);
+  pdf.setLineDashPattern([1.2, 1.2], 0);
+  pdf.roundedRect(x, y, size, size, 1, 1, 'FD');
+  pdf.setLineDashPattern([], 0);
 
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('width', '28');
-  svg.setAttribute('height', '28');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', '#94A3B8');
-  svg.setAttribute('stroke-width', '1.5');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
+  // Simple crisp vector camera icon centered above label
+  const cx = x + size / 2;
+  const cy = y + size / 2 - 4;
+  pdf.setDrawColor(148, 163, 184); // #94A3B8
+  pdf.setLineWidth(0.45);
+  pdf.roundedRect(cx - 5.2, cy - 3.2, 10.4, 7.2, 1, 1, 'S');
+  pdf.line(cx - 2.4, cy - 3.2, cx - 1.5, cy - 4.8);
+  pdf.line(cx - 1.5, cy - 4.8, cx + 1.5, cy - 4.8);
+  pdf.line(cx + 1.5, cy - 4.8, cx + 2.4, cy - 3.2);
+  pdf.circle(cx, cy + 0.4, 2.0, 'S');
 
-  const path = document.createElementNS(svgNS, 'path');
-  path.setAttribute('d', 'M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z');
-  const circle = document.createElementNS(svgNS, 'circle');
-  circle.setAttribute('cx', '12');
-  circle.setAttribute('cy', '13');
-  circle.setAttribute('r', '3');
-  svg.appendChild(path);
-  svg.appendChild(circle);
-
-  const label = el(
-    'span',
-    {
-      fontSize: '9.5px',
-      fontWeight: '500',
-      color: '#64748B',
-      textAlign: 'center',
-      padding: '0 16px',
-      lineHeight: '1.35',
-    },
-    lang === 'EN' ? 'No field photo attached' : 'Saha fotoğrafı eklenmemiş'
+  pdf.setFont(FONT_SANS, 'normal');
+  pdf.setFontSize(7.2);
+  pdf.setTextColor(100, 116, 139); // #64748B
+  pdf.text(
+    isEN ? 'No field photo attached' : 'Saha fotoğrafı eklenmemiş',
+    cx,
+    cy + 9.5,
+    { align: 'center' }
   );
-
-  box.appendChild(svg);
-  box.appendChild(label);
-  return box;
 };
 
-const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLElement => {
-  const isEN = lang === 'EN';
+const drawPageHeader = (
+  pdf: jsPDF,
+  projectName: string,
+  pageNumber: number,
+  totalPages: number,
+  isEN: boolean
+) => {
+  const baselineY = 14.8;
 
-  const card = el('div', {
-    width: '718px',
-    height: '468px',
-    border: '1px solid #CBD5E1',
-    borderRadius: '8px',
-    backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
-    display: 'flex',
-    flexDirection: 'column',
-    boxSizing: 'border-box',
-  });
+  pdf.setFont(FONT_SANS, 'bold');
+  pdf.setFontSize(8.2);
+  pdf.setTextColor(15, 23, 42);
+  const pageLabel = isEN ? `Page ${pageNumber} / ${totalPages}` : `Sayfa ${pageNumber} / ${totalPages}`;
+  const pageLabelW = pdf.getTextWidth(pageLabel);
+  pdf.text(pageLabel, MARGIN_X + CONTENT_W, baselineY, { align: 'right' });
 
-  // ── Header Band (54px) ──
-  const header = el('div', {
-    height: '54px',
-    minHeight: '54px',
-    backgroundColor: '#F8FAFC',
-    borderBottom: '1px solid #E2E8F0',
-    padding: '0 16px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '12px',
-    boxSizing: 'border-box',
-  });
+  pdf.setFont(FONT_SANS, 'bold');
+  pdf.setFontSize(15.5);
+  pdf.setTextColor(15, 23, 42);
+  const maxTitleW = CONTENT_W - pageLabelW - 8;
+  pdf.text(truncateToWidth(pdf, projectName, maxTitleW), MARGIN_X, baselineY);
 
-  const leftTitle = el('div', {
-    display: 'flex',
-    alignItems: 'baseline',
-    gap: '8px',
-    minWidth: '0',
-  });
+  pdf.setDrawColor(15, 23, 42);
+  pdf.setLineWidth(0.45);
+  pdf.line(MARGIN_X, 17.5, MARGIN_X + CONTENT_W, 17.5);
+};
 
-  const indexEl = el(
-    'span',
-    {
-      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
-      fontSize: '11px',
-      fontWeight: '700',
-      color: '#64748B',
-      fontVariantNumeric: 'tabular-nums',
-      flexShrink: '0',
-    },
-    `#${String(item.index).padStart(2, '0')}`
+const drawPageFooter = (pdf: jsPDF, isEN: boolean) => {
+  pdf.setDrawColor(203, 213, 225); // #CBD5E1
+  pdf.setLineWidth(0.28);
+  pdf.line(MARGIN_X, 277, MARGIN_X + CONTENT_W, 277);
+
+  pdf.setFont(FONT_SANS, 'normal');
+  pdf.setFontSize(6.6);
+  pdf.setTextColor(100, 116, 139); // #64748B
+  const text = isEN ? DISCLAIMER_EN : DISCLAIMER_TR;
+  const lines = pdf.splitTextToSize(text, CONTENT_W) as string[];
+  pdf.text(lines, MARGIN_X, 281.2, { lineHeightFactor: 1.42 });
+};
+
+const drawPointCard = (pdf: jsPDF, item: PreparedPointData, topY: number, isEN: boolean) => {
+  const headerH = 13.5;
+  const bodyBottomY = topY + 88;
+  const cardRadius = 2.2;
+
+  // Card white background
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(MARGIN_X, topY, CONTENT_W, CARD_H, cardRadius, cardRadius, 'F');
+
+  // Header band fill (#F8FAFC)
+  pdf.setFillColor(248, 250, 252);
+  pdf.roundedRect(MARGIN_X, topY, CONTENT_W, headerH, cardRadius, cardRadius, 'F');
+  pdf.rect(MARGIN_X, topY + headerH - cardRadius, CONTENT_W, cardRadius, 'F');
+
+  // Bottom details band fill (#FCFDFE)
+  pdf.setFillColor(252, 253, 254);
+  pdf.roundedRect(MARGIN_X, bodyBottomY, CONTENT_W, CARD_H - (bodyBottomY - topY), cardRadius, cardRadius, 'F');
+  pdf.rect(MARGIN_X, bodyBottomY, CONTENT_W, cardRadius, 'F');
+
+  // Inner dividers
+  pdf.setDrawColor(226, 232, 240); // #E2E8F0
+  pdf.setLineWidth(0.25);
+  pdf.line(MARGIN_X, topY + headerH, MARGIN_X + CONTENT_W, topY + headerH);
+  pdf.line(MARGIN_X, bodyBottomY, MARGIN_X + CONTENT_W, bodyBottomY);
+
+  // Outer crisp card border (drawn last over fills)
+  pdf.setDrawColor(203, 213, 225); // #CBD5E1
+  pdf.setLineWidth(0.3);
+  pdf.roundedRect(MARGIN_X, topY, CONTENT_W, CARD_H, cardRadius, cardRadius, 'S');
+
+  // ── Header Content ──
+  const headerBaselineY = topY + 8.6;
+  const idxText = `#${String(item.index).padStart(2, '0')}`;
+
+  pdf.setFont(FONT_SANS, 'normal');
+  pdf.setFontSize(7.8);
+  pdf.setTextColor(71, 85, 105);
+  const dateW = pdf.getTextWidth(item.dateTimeLabel);
+  pdf.text(item.dateTimeLabel, MARGIN_X + CONTENT_W - INNER_PAD_X, headerBaselineY, { align: 'right' });
+
+  pdf.setFont(FONT_MONO, 'bold');
+  pdf.setFontSize(8.8);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text(idxText, INNER_X, headerBaselineY);
+  const idxW = pdf.getTextWidth(idxText);
+
+  pdf.setFont(FONT_SANS, 'bold');
+  pdf.setFontSize(13.5);
+  pdf.setTextColor(15, 23, 42);
+  const nameX = INNER_X + idxW + 2.5;
+  const maxNameW = INNER_W - idxW - dateW - 8;
+  pdf.text(
+    truncateToWidth(pdf, item.location.name || (isEN ? 'Unnamed Point' : 'İsimsiz Nokta'), maxNameW),
+    nameX,
+    headerBaselineY
   );
 
-  const nameEl = el(
-    'div',
-    {
-      fontSize: '18px',
-      fontWeight: '700',
-      color: '#0F172A',
-      lineHeight: '1.15',
-      letterSpacing: '-0.02em',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap',
-      maxWidth: '340px',
-    },
-    item.location.name || (isEN ? 'Unnamed Point' : 'İsimsiz Nokta')
+  // ── Column 1: Coordinate & Elevation Ledger ──
+  let ly = topY + 19.3;
+
+  drawLedgerSectionTitle(pdf, isEN ? 'Geographic (WGS84)' : 'Coğrafi (WGS84)', INNER_X, ly, isEN);
+  ly += 4.8;
+  drawLedgerRow(pdf, isEN ? 'Latitude' : 'Enlem', item.latText, INNER_X, ly, COL1_W);
+  ly += 4.8;
+  drawLedgerRow(pdf, isEN ? 'Longitude' : 'Boylam', item.lngText, INNER_X, ly, COL1_W);
+
+  ly += 3.6;
+  pdf.setDrawColor(226, 232, 240);
+  pdf.setLineWidth(0.2);
+  pdf.line(INNER_X, ly, INNER_X + COL1_W, ly);
+  ly += 4.8;
+
+  drawLedgerSectionTitle(pdf, `${item.itrfSystemLabel} · ${item.itrfZone}`, INNER_X, ly, isEN);
+  ly += 4.8;
+  drawLedgerRow(pdf, isEN ? 'Easting (Y)' : 'Sağa (Y)', item.itrfEasting, INNER_X, ly, COL1_W, 'm');
+  ly += 4.8;
+  drawLedgerRow(pdf, isEN ? 'Northing (X)' : 'Yukarı (X)', item.itrfNorthing, INNER_X, ly, COL1_W, 'm');
+
+  ly += 3.6;
+  pdf.setDrawColor(226, 232, 240);
+  pdf.setLineWidth(0.2);
+  pdf.line(INNER_X, ly, INNER_X + COL1_W, ly);
+  ly += 4.8;
+
+  // Elevation order: Ellipsoidal (h) -> Undulation (N) -> Orthometric (H)
+  drawLedgerSectionTitle(pdf, isEN ? 'Elevation & Geoid' : 'Yükseklik ve Jeoid', INNER_X, ly, isEN);
+  ly += 4.8;
+  drawLedgerRow(
+    pdf,
+    isEN ? 'Ellipsoidal (h)' : 'Elipsoid (h)',
+    item.ellipsoidText,
+    INNER_X,
+    ly,
+    COL1_W,
+    item.ellipsoidText === '—' ? undefined : 'm'
+  );
+  ly += 4.8;
+  drawLedgerRow(
+    pdf,
+    isEN ? 'Undulation (N)' : 'Ondülasyon (N)',
+    item.undulationText,
+    INNER_X,
+    ly,
+    COL1_W,
+    item.undulationText === '—' ? undefined : 'm'
+  );
+  ly += 4.8;
+  drawLedgerRow(
+    pdf,
+    isEN ? 'Orthometric (H)' : 'Ortometrik (H)',
+    item.orthometricText,
+    INNER_X,
+    ly,
+    COL1_W,
+    item.orthometricText === '—' ? undefined : 'm'
   );
 
-  leftTitle.appendChild(indexEl);
-  leftTitle.appendChild(nameEl);
-
-  const rightMeta = el('div', {
-    display: 'flex',
-    alignItems: 'center',
-    fontSize: '10px',
-    color: '#475569',
-    whiteSpace: 'nowrap',
-    flexShrink: '0',
-  });
-
-  const metaDate = el('span', { fontVariantNumeric: 'tabular-nums', fontWeight: '500' }, item.dateTimeLabel);
-  rightMeta.appendChild(metaDate);
-
-  header.appendChild(leftTitle);
-  header.appendChild(rightMeta);
-  card.appendChild(header);
-
-  // ── 3-Column Technical Body (279px) ──
-  const body = el('div', {
-    height: '279px',
-    minHeight: '279px',
-    padding: '12px 16px 10px 16px',
-    display: 'flex',
-    gap: '12px',
-    alignItems: 'flex-start',
-    boxSizing: 'border-box',
-  });
-
-  // Column 1: Coordinate & Elevation Ledger (226px)
-  const colLedger = el('div', {
-    width: '226px',
-    minWidth: '226px',
-    height: '257px',
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'space-between',
-    paddingRight: '2px',
-    boxSizing: 'border-box',
-  });
-
-  const ledgerTop = el('div', { display: 'flex', flexDirection: 'column', gap: '8px' });
-
-  // WGS84 section
-  const secWgs = el('div', { display: 'flex', flexDirection: 'column' });
-  secWgs.appendChild(createLedgerSectionTitle(isEN ? 'Geographic (WGS84)' : 'Coğrafi (WGS84)'));
-  secWgs.appendChild(createLedgerRow(isEN ? 'Latitude' : 'Enlem', item.latText));
-  secWgs.appendChild(createLedgerRow(isEN ? 'Longitude' : 'Boylam', item.lngText));
-  ledgerTop.appendChild(secWgs);
-
-  ledgerTop.appendChild(el('div', { height: '1px', backgroundColor: '#E2E8F0' }));
-
-  // ITRF96 section
-  const secItrf = el('div', { display: 'flex', flexDirection: 'column' });
-  secItrf.appendChild(createLedgerSectionTitle(`${item.itrfSystemLabel} · ${item.itrfZone}`));
-  secItrf.appendChild(createLedgerRow(isEN ? 'Easting (Y)' : 'Sağa (Y)', item.itrfEasting, 'm'));
-  secItrf.appendChild(createLedgerRow(isEN ? 'Northing (X)' : 'Yukarı (X)', item.itrfNorthing, 'm'));
-  ledgerTop.appendChild(secItrf);
-
-  ledgerTop.appendChild(el('div', { height: '1px', backgroundColor: '#E2E8F0' }));
-
-  // Elevation & Geoid section (Ellipsoidal -> Undulation -> Orthometric)
-  const secElev = el('div', { display: 'flex', flexDirection: 'column' });
-  secElev.appendChild(createLedgerSectionTitle(isEN ? 'Elevation & Geoid' : 'Yükseklik ve Jeoid'));
-  secElev.appendChild(createLedgerRow(isEN ? 'Ellipsoidal (h)' : 'Elipsoid (h)', item.ellipsoidText, item.ellipsoidText === '—' ? '' : 'm'));
-  secElev.appendChild(createLedgerRow(isEN ? 'Undulation (N)' : 'Ondülasyon (N)', item.undulationText, item.undulationText === '—' ? '' : 'm'));
-  secElev.appendChild(createLedgerRow(isEN ? 'Orthometric (H)' : 'Ortometrik (H)', item.orthometricText, item.orthometricText === '—' ? '' : 'm'));
-  ledgerTop.appendChild(secElev);
-
-  colLedger.appendChild(ledgerTop);
-
-  // Only show recorded system note if it differs from the displayed ITRF96 system
+  // Recorded coordinate system footer only when different from displayed ITRF96
   if (item.location.coordinateSystem && item.location.coordinateSystem !== item.itrfSystem) {
-    const sysFooter = el(
-      'div',
-      {
-        fontSize: '8.5px',
-        fontWeight: '500',
-        color: '#64748B',
-        borderTop: '1px solid #F1F5F9',
-        paddingTop: '5px',
-        lineHeight: '1.3',
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-      },
-      `${isEN ? 'Recorded' : 'Kayıt'}: ${item.recordedSystemLabel}`
+    pdf.setDrawColor(241, 245, 249);
+    pdf.setLineWidth(0.2);
+    pdf.line(INNER_X, topY + 78.2, INNER_X + COL1_W, topY + 78.2);
+    pdf.setFont(FONT_SANS, 'normal');
+    pdf.setFontSize(6.6);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text(
+      truncateToWidth(pdf, `${isEN ? 'Recorded' : 'Kayıt'}: ${item.recordedSystemLabel}`, COL1_W),
+      INNER_X,
+      topY + 82.0
     );
-    colLedger.appendChild(sysFooter);
   }
 
-  // Column 2: 500m x 500m Satellite Map (218px)
-  const colMap = el('div', {
-    width: '218px',
-    minWidth: '218px',
-    display: 'flex',
-    flexDirection: 'column',
-  });
+  // ── Column 2: Satellite Snapshot (57 × 57 mm, directly embedded into PDF) ──
+  const imgBoxY = topY + 21.8;
+  drawLedgerSectionTitle(pdf, isEN ? 'Satellite View' : 'Uydu Görüntüsü', COL2_X, topY + 19.3, isEN);
 
-  colMap.appendChild(
-    el(
-      'div',
-      {
-        fontSize: '8.5px',
-        fontWeight: '700',
-        letterSpacing: '0.06em',
-        textTransform: 'uppercase',
-        color: '#1E3A5F',
-        marginBottom: '4px',
-        height: '14px',
-        lineHeight: '14px',
-      },
-      isEN ? 'Satellite View' : 'Uydu Görüntüsü'
-    )
+  pdf.setFillColor(226, 232, 240);
+  pdf.rect(COL2_X, imgBoxY, COL_IMG_SIZE, COL_IMG_SIZE, 'F');
+  pdf.addImage(
+    item.snapshot.dataUrl,
+    'JPEG',
+    COL2_X,
+    imgBoxY,
+    COL_IMG_SIZE,
+    COL_IMG_SIZE,
+    undefined,
+    'FAST'
   );
-
-  const mapFrame = el('div', {
-    width: '218px',
-    height: '218px',
-    border: '1px solid #CBD5E1',
-    borderRadius: '4px',
-    overflow: 'hidden',
-    backgroundColor: '#E2E8F0',
-    boxSizing: 'border-box',
-  });
-
-  const mapImg = document.createElement('img');
-  mapImg.src = item.snapshot.dataUrl;
-  mapImg.alt = isEN ? 'Satellite view' : 'Uydu görüntüsü';
-  Object.assign(mapImg.style, {
-    width: '100%',
-    height: '100%',
-    display: 'block',
-    objectFit: 'cover',
-  });
-  mapFrame.appendChild(mapImg);
-  colMap.appendChild(mapFrame);
+  pdf.setDrawColor(203, 213, 225);
+  pdf.setLineWidth(0.28);
+  pdf.rect(COL2_X, imgBoxY, COL_IMG_SIZE, COL_IMG_SIZE, 'S');
 
   const coverageLabel = `${item.snapshot.coverageMeters} m × ${item.snapshot.coverageMeters} m`;
   const sourceCaption =
@@ -543,377 +560,100 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
           ? `${coverageLabel} · Offline grid`
           : `${coverageLabel} · Çevrimdışı`;
 
-  colMap.appendChild(
-    el(
-      'div',
-      {
-        fontSize: '8.5px',
-        fontWeight: '500',
-        color: '#64748B',
-        marginTop: '4px',
-        height: '14px',
-        lineHeight: '14px',
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-      },
-      sourceCaption
-    )
-  );
+  pdf.setFont(FONT_SANS, 'normal');
+  pdf.setFontSize(6.6);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text(truncateToWidth(pdf, sourceCaption, COL_IMG_SIZE), COL2_X, imgBoxY + COL_IMG_SIZE + 3.8);
 
-  // Column 3: Field Photo (218px)
-  const colPhoto = el('div', {
-    width: '218px',
-    minWidth: '218px',
-    display: 'flex',
-    flexDirection: 'column',
-  });
+  // ── Column 3: Field Photo (57 × 57 mm, directly embedded into PDF) ──
+  drawLedgerSectionTitle(pdf, isEN ? 'Field Photo' : 'Saha Fotoğrafı', COL3_X, topY + 19.3, isEN);
 
-  colPhoto.appendChild(
-    el(
-      'div',
-      {
-        fontSize: '8.5px',
-        fontWeight: '700',
-        letterSpacing: '0.06em',
-        textTransform: 'uppercase',
-        color: '#1E3A5F',
-        marginBottom: '4px',
-        height: '14px',
-        lineHeight: '14px',
-      },
-      isEN ? 'Field Photo' : 'Saha Fotoğrafı'
-    )
-  );
+  if (item.photo) {
+    pdf.setFillColor(248, 250, 252);
+    pdf.rect(COL3_X, imgBoxY, COL_IMG_SIZE, COL_IMG_SIZE, 'F');
 
-  if (item.photoDataUrl) {
-    const photoFrame = el('div', {
-      width: '218px',
-      height: '218px',
-      border: '1px solid #CBD5E1',
-      borderRadius: '4px',
-      overflow: 'hidden',
-      backgroundColor: '#F8FAFC',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      boxSizing: 'border-box',
-    });
+    const aspect = item.photo.width / item.photo.height;
+    const drawW = aspect >= 1 ? COL_IMG_SIZE : COL_IMG_SIZE * aspect;
+    const drawH = aspect >= 1 ? COL_IMG_SIZE / aspect : COL_IMG_SIZE;
+    const drawX = COL3_X + (COL_IMG_SIZE - drawW) / 2;
+    const drawY = imgBoxY + (COL_IMG_SIZE - drawH) / 2;
 
-    const photoImg = document.createElement('img');
-    photoImg.src = item.photoDataUrl;
-    photoImg.alt = item.location.name || (isEN ? 'Field photo' : 'Saha fotoğrafı');
-    Object.assign(photoImg.style, {
-      maxWidth: '100%',
-      maxHeight: '100%',
-      width: 'auto',
-      height: 'auto',
-      display: 'block',
-      objectFit: 'contain',
-    });
-    photoFrame.appendChild(photoImg);
-    colPhoto.appendChild(photoFrame);
+    pdf.addImage(item.photo.dataUrl, 'JPEG', drawX, drawY, drawW, drawH, undefined, 'FAST');
+
+    pdf.setDrawColor(203, 213, 225);
+    pdf.setLineWidth(0.28);
+    pdf.rect(COL3_X, imgBoxY, COL_IMG_SIZE, COL_IMG_SIZE, 'S');
   } else {
-    colPhoto.appendChild(createEmptyPhotoPlaceholder(lang));
+    drawEmptyPhotoPlaceholder(pdf, COL3_X, imgBoxY, COL_IMG_SIZE, isEN);
   }
 
-  colPhoto.appendChild(
-    el(
-      'div',
-      {
-        fontSize: '8.5px',
-        fontWeight: '500',
-        color: '#64748B',
-        marginTop: '4px',
-        height: '14px',
-        lineHeight: '14px',
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        fontVariantNumeric: 'tabular-nums',
-      },
-      item.photoDimsText || '—'
-    )
+  pdf.setFont(FONT_SANS, 'normal');
+  pdf.setFontSize(6.6);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text(
+    truncateToWidth(pdf, item.photo?.origDimsText || '—', COL_IMG_SIZE),
+    COL3_X,
+    imgBoxY + COL_IMG_SIZE + 3.8
   );
 
-  body.appendChild(colLedger);
-  body.appendChild(colMap);
-  body.appendChild(colPhoto);
-  card.appendChild(body);
+  // ── Bottom Metadata Grid (6 columns, total 181 mm) ──
+  const metaY = bodyBottomY + 5.2;
+  const metaCols: { w: number; label: string; value: string; isMono?: boolean; color?: [number, number, number] }[] = [
+    { w: 26, label: isEN ? 'Horiz. Acc.' : 'Yatay Hass.', value: item.horizAccText, isMono: true },
+    { w: 26, label: isEN ? 'Vert. Acc.' : 'Düşey Hass.', value: item.vertAccText, isMono: true },
+    { w: 31, label: isEN ? 'Reliability' : 'Güvenilirlik', value: item.reliabilityLabel, color: item.reliabilityRgb },
+    { w: 35, label: isEN ? 'Duration / Samples' : 'Süre / Örnek', value: item.durationSamplesText, isMono: true },
+    { w: 26, label: isEN ? 'Geoid Model' : 'Jeoid Modeli', value: item.geoidModel },
+    { w: 37, label: isEN ? 'Method' : 'Hesap Yöntemi', value: item.methodText },
+  ];
 
-  // ── Bottom Technical Details & Notes Band (135px) ──
-  card.appendChild(el('div', { height: '1px', minHeight: '1px', backgroundColor: '#E2E8F0' }));
-
-  const bottom = el('div', {
-    height: '134px',
-    minHeight: '134px',
-    backgroundColor: '#FCFDFE',
-    padding: '10px 16px 12px 16px',
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'space-between',
-    boxSizing: 'border-box',
-  });
-
-  const metaGrid = el('div', {
-    display: 'grid',
-    gridTemplateColumns: '0.82fr 0.82fr 1.05fr 1.12fr 0.78fr 1.05fr',
-    gap: '8px',
-  });
-
-  metaGrid.appendChild(createMetaCell(isEN ? 'Horiz. Acc.' : 'Yatay Hass.', item.horizAccText, true));
-  metaGrid.appendChild(createMetaCell(isEN ? 'Vert. Acc.' : 'Düşey Hass.', item.vertAccText, true));
-  const relCell = createMetaCell(isEN ? 'Reliability' : 'Güvenilirlik', item.reliabilityLabel);
-  const relValueEl = relCell.children[1] as HTMLElement | undefined;
-  if (relValueEl) {
-    relValueEl.style.color = item.reliabilityColor;
-    relValueEl.style.fontWeight = '700';
-  }
-  metaGrid.appendChild(relCell);
-  metaGrid.appendChild(createMetaCell(isEN ? 'Duration / Samples' : 'Süre / Örnek', item.durationSamplesText, true));
-  metaGrid.appendChild(createMetaCell(isEN ? 'Geoid Model' : 'Jeoid Modeli', item.geoidModel));
-  metaGrid.appendChild(createMetaCell(isEN ? 'Method' : 'Hesap Yöntemi', item.methodText));
-  bottom.appendChild(metaGrid);
-
-  bottom.appendChild(el('div', { height: '1px', backgroundColor: '#E2E8F0', margin: '6px 0' }));
-
-  const noteRow = el('div', {
-    display: 'flex',
-    gap: '16px',
-    alignItems: 'flex-start',
-    flex: '1',
-    minHeight: '0',
-    overflow: 'hidden',
-  });
-
-  const noteBlock = el('div', {
-    flex: '1',
-    minWidth: '0',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
-  });
-
-  noteBlock.appendChild(
-    el(
-      'span',
-      {
-        fontSize: '8px',
-        fontWeight: '700',
-        letterSpacing: '0.06em',
-        textTransform: 'uppercase',
-        color: '#64748B',
-      },
-      isEN ? 'Field Notes & Description' : 'Notlar ve Açıklama'
-    )
-  );
-
-  noteBlock.appendChild(
-    el(
-      'div',
-      {
-        fontSize: '10px',
-        fontWeight: item.noteText === '—' ? '400' : '500',
-        color: item.noteText === '—' ? '#94A3B8' : '#1E293B',
-        lineHeight: '1.4',
-        maxHeight: '42px',
-        overflow: 'hidden',
-        wordBreak: 'break-word',
-      },
-      item.noteText
-    )
-  );
-
-  const deviceBlock = el('div', {
-    width: '132px',
-    minWidth: '132px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
-    textAlign: 'right',
-  });
-
-  deviceBlock.appendChild(
-    el(
-      'span',
-      {
-        fontSize: '8px',
-        fontWeight: '700',
-        letterSpacing: '0.06em',
-        textTransform: 'uppercase',
-        color: '#64748B',
-      },
-      isEN ? 'GNSS / Device' : 'GNSS / Cihaz'
-    )
-  );
-
-  deviceBlock.appendChild(
-    el(
-      'span',
-      {
-        fontSize: '9.5px',
-        fontWeight: '600',
-        color: '#334155',
-        lineHeight: '1.35',
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-      },
-      item.deviceText
-    )
-  );
-
-  noteRow.appendChild(noteBlock);
-  noteRow.appendChild(deviceBlock);
-  bottom.appendChild(noteRow);
-
-  card.appendChild(bottom);
-  return card;
-};
-
-const buildPageElement = (
-  items: PreparedPointData[],
-  projectName: string,
-  pageNumber: number,
-  totalPages: number,
-  lang: string
-): HTMLElement => {
-  const isEN = lang === 'EN';
-
-  const page = el('div', {
-    width: `${A4_WIDTH_PX}px`,
-    height: `${A4_HEIGHT_PX}px`,
-    backgroundColor: '#FFFFFF',
-    color: '#0F172A',
-    fontFamily: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
-    padding: '26px 38px 26px 38px',
-    display: 'flex',
-    flexDirection: 'column',
-    boxSizing: 'border-box',
-    overflow: 'hidden',
-  });
-
-  // ── Running Header (40px + 9px margin = 49px) ──
-  const pageHeader = el('div', {
-    height: '40px',
-    minHeight: '40px',
-    marginBottom: '9px',
-    borderBottom: '1.5px solid #0F172A',
-    paddingBottom: '7px',
-    display: 'flex',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: '16px',
-    boxSizing: 'border-box',
-  });
-
-  const hdrLeft = el('div', {
-    display: 'flex',
-    alignItems: 'baseline',
-    minWidth: '0',
-    flex: '1',
-  });
-
-  hdrLeft.appendChild(
-    el(
-      'span',
-      {
-        fontSize: '20px',
-        fontWeight: '800',
-        color: '#0F172A',
-        letterSpacing: '-0.025em',
-        lineHeight: '1.1',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
-        maxWidth: '580px',
-      },
-      projectName
-    )
-  );
-
-  const hdrRight = el('div', {
-    display: 'flex',
-    alignItems: 'baseline',
-    fontSize: '10px',
-    color: '#475569',
-    whiteSpace: 'nowrap',
-    fontVariantNumeric: 'tabular-nums',
-    flexShrink: '0',
-  });
-
-  hdrRight.appendChild(
-    el(
-      'span',
-      { fontWeight: '700', color: '#0F172A' },
-      isEN ? `Page ${pageNumber} / ${totalPages}` : `Sayfa ${pageNumber} / ${totalPages}`
-    )
-  );
-
-  pageHeader.appendChild(hdrLeft);
-  pageHeader.appendChild(hdrRight);
-  page.appendChild(pageHeader);
-
-  // ── Content Area for 1 or 2 Cards (468 + 14 + 468 = 950px) ──
-  const cardsContainer = el('div', {
-    height: '950px',
-    minHeight: '950px',
-    display: 'flex',
-    flexDirection: 'column',
-    boxSizing: 'border-box',
-  });
-
-  cardsContainer.appendChild(buildPointCardElement(items[0], lang));
-
-  if (items.length > 1) {
-    const divider = el('div', {
-      height: '14px',
-      minHeight: '14px',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
+  let mx = INNER_X;
+  for (const col of metaCols) {
+    drawMetaCell(pdf, col.label, col.value, mx, metaY, col.w - 2, {
+      isMono: col.isMono,
+      color: col.color,
+      isEN,
     });
-    divider.appendChild(
-      el('div', {
-        width: '100%',
-        borderTop: '1px dashed #CBD5E1',
-      })
-    );
-    cardsContainer.appendChild(divider);
-    cardsContainer.appendChild(buildPointCardElement(items[1], lang));
+    mx += col.w;
   }
 
-  page.appendChild(cardsContainer);
+  // Divider between metadata grid and notes/device row
+  const midBottomDividerY = bodyBottomY + 13.5;
+  pdf.setDrawColor(226, 232, 240);
+  pdf.setLineWidth(0.2);
+  pdf.line(INNER_X, midBottomDividerY, INNER_X + INNER_W, midBottomDividerY);
 
-  // ── Bottom Disclaimer Footer (10px gap + 62px box = 72px) ──
-  const footer = el('div', {
-    marginTop: '10px',
-    height: '62px',
-    minHeight: '62px',
-    borderTop: '1px solid #CBD5E1',
-    paddingTop: '7px',
-    display: 'flex',
-    alignItems: 'flex-start',
-    boxSizing: 'border-box',
-  });
+  // ── Notes & Device Row ──
+  const noteY = midBottomDividerY + 4.8;
+  const deviceW = 37;
+  const noteW = INNER_W - deviceW - 4;
 
-  footer.appendChild(
-    el(
-      'p',
-      {
-        margin: '0',
-        fontSize: '8.4px',
-        lineHeight: '1.42',
-        color: '#64748B',
-        fontWeight: '400',
-        textAlign: 'left',
-      },
-      isEN ? DISCLAIMER_EN : DISCLAIMER_TR
-    )
-  );
+  pdf.setFont(FONT_SANS, 'bold');
+  pdf.setFontSize(6);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text(upperCaseLabel(isEN ? 'Field Notes & Description' : 'Notlar ve Açıklama', isEN), INNER_X, noteY);
 
-  page.appendChild(footer);
-  return page;
+  pdf.setFont(FONT_SANS, 'normal');
+  pdf.setFontSize(7.6);
+  if (item.noteText === '—') {
+    pdf.setTextColor(148, 163, 184);
+    pdf.text('—', INNER_X, noteY + 4.5);
+  } else {
+    pdf.setTextColor(30, 41, 59);
+    const wrapped = (pdf.splitTextToSize(item.noteText, noteW) as string[]).slice(0, 3);
+    pdf.text(wrapped, INNER_X, noteY + 4.5, { lineHeightFactor: 1.38 });
+  }
+
+  const rightEdge = INNER_X + INNER_W;
+  pdf.setFont(FONT_SANS, 'bold');
+  pdf.setFontSize(6);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text(upperCaseLabel(isEN ? 'GNSS / Device' : 'GNSS / Cihaz', isEN), rightEdge, noteY, { align: 'right' });
+
+  pdf.setFont(FONT_SANS, 'bold');
+  pdf.setFontSize(7.4);
+  pdf.setTextColor(51, 65, 85);
+  pdf.text(truncateToWidth(pdf, item.deviceText, deviceW), rightEdge, noteY + 4.5, { align: 'right' });
 };
 
 const triggerBlobDownload = (blob: Blob, fileName: string) => {
@@ -924,7 +664,7 @@ const triggerBlobDownload = (blob: Blob, fileName: string) => {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 };
 
 export const downloadPointReportPDF = async (
@@ -942,12 +682,15 @@ export const downloadPointReportPDF = async (
   const projectName = locations[0].folderName || (isEN ? 'Project' : 'Proje');
 
   if (onProgress) {
-    onProgress(isEN ? 'Loading field photos...' : 'Saha fotoğrafları okunuyor...');
+    onProgress(isEN ? 'Loading fonts & photos...' : 'Yazı tipleri ve fotoğraflar okunuyor...');
   }
 
   const orderedLocations = [...locations].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
 
-  const photosMap: Map<string, PointPhotoRecord> = await getPointPhotosByIds(orderedLocations.map((l) => l.id));
+  const [fonts, photosMap] = await Promise.all([
+    loadEmbeddedFonts(),
+    getPointPhotosByIds(orderedLocations.map((l) => l.id)),
+  ]);
 
   const preparedPoints: PreparedPointData[] = [];
 
@@ -985,19 +728,7 @@ export const downloadPointReportPDF = async (
     const snapshot = await generateSatelliteSnapshot(loc.lat, loc.lng, lang, horizAcc);
 
     const photoRecord = photosMap.get(loc.id);
-    let photoDataUrl: string | null = null;
-    let photoDimsText: string | null = null;
-    if (photoRecord && photoRecord.blob) {
-      try {
-        photoDataUrl = await blobToDataUrl(photoRecord.blob);
-        if (photoRecord.width > 0 && photoRecord.height > 0) {
-          photoDimsText = `${photoRecord.width} × ${photoRecord.height} px`;
-        }
-      } catch {
-        photoDataUrl = null;
-        photoDimsText = null;
-      }
-    }
+    const photo = photoRecord && photoRecord.blob ? await normalizePhotoForPdf(photoRecord) : null;
 
     const reliability = getPointReliability(loc, isEN);
 
@@ -1024,11 +755,14 @@ export const downloadPointReportPDF = async (
       deviceText,
       noteText: loc.description?.trim() ? loc.description.trim() : '—',
       reliabilityLabel: reliability.label,
-      reliabilityColor: reliability.color,
+      reliabilityRgb: reliability.rgb,
       snapshot,
-      photoDataUrl,
-      photoDimsText,
+      photo,
     });
+  }
+
+  if (onProgress) {
+    onProgress(isEN ? 'Generating PDF...' : 'PDF oluşturuluyor...');
   }
 
   // Group into pairs (2 points per A4 page)
@@ -1044,67 +778,33 @@ export const downloadPointReportPDF = async (
     compress: true,
   });
 
-  // Off-screen staging root (isolated from visible app layout)
-  const stage = el('div', {
-    position: 'fixed',
-    left: '-12000px',
-    top: '0',
-    width: `${A4_WIDTH_PX}px`,
-    height: `${A4_HEIGHT_PX}px`,
-    backgroundColor: '#FFFFFF',
-    zIndex: '-1',
-    pointerEvents: 'none',
-    overflow: 'hidden',
-  });
-  document.body.appendChild(stage);
+  registerFonts(pdf, fonts);
 
-  try {
-    if (document.fonts && document.fonts.ready) {
-      await document.fonts.ready;
+  for (let pIdx = 0; pIdx < pages.length; pIdx += 1) {
+    if (pIdx > 0) {
+      pdf.addPage('a4', 'portrait');
     }
 
-    for (let pIdx = 0; pIdx < pages.length; pIdx += 1) {
-      if (onProgress) {
-        onProgress(
-          isEN
-            ? `Rendering page (${pIdx + 1}/${pages.length})...`
-            : `Sayfa hazırlanıyor (${pIdx + 1}/${pages.length})...`
-        );
-      }
+    drawPageHeader(pdf, projectName, pIdx + 1, pages.length, isEN);
 
-      stage.replaceChildren();
-      const pageEl = buildPageElement(
-        pages[pIdx],
-        projectName,
-        pIdx + 1,
-        pages.length,
-        lang
-      );
-      stage.appendChild(pageEl);
+    const pageItems = pages[pIdx];
+    drawPointCard(pdf, pageItems[0], CARDS_START_Y, isEN);
 
-      await waitForImages(pageEl);
-      // Allow one paint frame for layout stabilization
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    if (pageItems.length > 1) {
+      const dividerY = CARDS_START_Y + CARD_H + CARD_GAP / 2;
+      pdf.setDrawColor(203, 213, 225);
+      pdf.setLineWidth(0.25);
+      pdf.setLineDashPattern([1.2, 1.2], 0);
+      pdf.line(MARGIN_X, dividerY, MARGIN_X + CONTENT_W, dividerY);
+      pdf.setLineDashPattern([], 0);
 
-      const pageDataUrl = await toJpeg(pageEl, {
-        quality: 0.95,
-        pixelRatio: 2.8,
-        backgroundColor: '#FFFFFF',
-        width: A4_WIDTH_PX,
-        height: A4_HEIGHT_PX,
-        cacheBust: false,
-      });
-
-      if (pIdx > 0) {
-        pdf.addPage('a4', 'portrait');
-      }
-      pdf.addImage(pageDataUrl, 'JPEG', 0, 0, A4_WIDTH_MM, A4_HEIGHT_MM, undefined, 'FAST');
+      drawPointCard(pdf, pageItems[1], CARDS_START_Y + CARD_H + CARD_GAP, isEN);
     }
 
-    const pdfBlob = pdf.output('blob');
-    const fileName = buildExportFileName('PDF', projectName, 'pdf', now);
-    triggerBlobDownload(pdfBlob, fileName);
-  } finally {
-    stage.remove();
+    drawPageFooter(pdf, isEN);
   }
+
+  const pdfBlob = pdf.output('blob');
+  const fileName = buildExportFileName('PDF', projectName, 'pdf', now);
+  triggerBlobDownload(pdfBlob, fileName);
 };
