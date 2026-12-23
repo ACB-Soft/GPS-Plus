@@ -511,6 +511,12 @@ const App = () => {
                   onRenamePoint={(id, newName) => setLocations(prev => prev.map(l => 
                     l.id === id ? { ...l, name: newName } : l
                   ))}
+                  onUpdateDescription={(id, description) => {
+                    setLocations(prev => prev.map(l => 
+                      l.id === id ? { ...l, description } : l
+                    ));
+                    setLastResult(prev => (prev && prev.id === id ? { ...prev, description } : prev));
+                  }}
                   onBulkDelete={(ids) => {
                     if (ids.length > 0) {
                       void deletePointPhotos(ids);
@@ -576,6 +582,12 @@ const App = () => {
                 settings={settings}
                 initialShowMap={autoShowMap} 
                 onCloseMap={resultSource === 'list' ? () => window.history.back() : undefined}
+                onUpdateDescription={(id, description) => {
+                  setLocations(prev => prev.map(l =>
+                    l.id === id ? { ...l, description } : l
+                  ));
+                  setLastResult(prev => (prev && prev.id === id ? { ...prev, description } : prev));
+                }}
               />
               <div className="mt-8 space-y-4">
                  <button 

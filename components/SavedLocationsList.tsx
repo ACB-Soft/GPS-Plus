@@ -7,6 +7,7 @@ import { calculateMaxDistance } from '../utils/MathUtils';
 import { useLanguage } from '../utils/LanguageContext';
 import safeStorage from '../utils/safeStorage';
 import PointPhotoControl from './PointPhotoControl';
+import PointDescriptionControl from './PointDescriptionControl';
 import { usePhotoPointIds } from '../hooks/usePointPhotos';
 
 interface Props {
@@ -16,6 +17,7 @@ interface Props {
   onDeleteFolder: (name: string) => void;
   onRenameFolder: (oldName: string, newName: string) => void;
   onRenamePoint: (id: string, newName: string) => void;
+  onUpdateDescription: (id: string, description: string) => void;
   onBulkDelete: (ids: string[]) => void;
   onViewOnMap: (l: SavedLocation) => void;
   onReorderFolders?: (newOrder: string[]) => void;
@@ -30,9 +32,10 @@ const SavedLocationItem: React.FC<{
   setDeletingPoint: (id: string | null) => void; 
   onDelete: (id: string) => void; 
   onRenamePoint: (id: string, newName: string) => void;
+  onUpdateDescription: (id: string, description: string) => void;
   onViewOnMap: (l: SavedLocation) => void;
   hasPhoto: boolean;
-}> = ({ l, settings, expanded, togglePoint, deletingPoint, setDeletingPoint, onDelete, onRenamePoint, onViewOnMap, hasPhoto }) => {
+}> = ({ l, settings, expanded, togglePoint, deletingPoint, setDeletingPoint, onDelete, onRenamePoint, onUpdateDescription, onViewOnMap, hasPhoto }) => {
   const { t, language } = useLanguage();
   const isDeveloperMode = safeStorage.getItem('developer_mode_enabled') === 'true';
   const geoidInfo = useOrthometricHeight(l.altitude, l.lat, l.lng, l.deviceOS);
@@ -42,6 +45,9 @@ const SavedLocationItem: React.FC<{
 
   const [isEditing, setIsEditing] = useState(false);
   const [newName, setNewName] = useState(l.name);
+  const [isDescriptionModalOpen, setIsDescriptionModalOpen] = useState(false);
+  const trimmedDescription = (l.description || '').trim();
+  const hasDescription = trimmedDescription.length > 0;
 
   // Pre-calculate coordinate translation values for clean layout structure
   const { x, y, labelX, labelY } = convertCoordinate(l.lat, l.lng, l.coordinateSystem || 'WGS84');
@@ -162,8 +168,14 @@ const SavedLocationItem: React.FC<{
               <h5 className="text-[15px] font-black text-slate-900 truncate">{l.name}</h5>
               {hasPhoto && (
                 <i
-                  className="fas fa-camera text-[11px] text-blue-600 shrink-0"
+                  className="fas fa-camera text-[11px] text-indigo-600 shrink-0"
                   title={t("Fotoğraflı Nokta")}
+                ></i>
+              )}
+              {hasDescription && (
+                <i
+                  className="fas fa-note-sticky text-[11px] text-slate-600 shrink-0"
+                  title={t("Nokta Açıklaması")}
                 ></i>
               )}
             </div>
@@ -254,29 +266,60 @@ const SavedLocationItem: React.FC<{
             </div>
           </div>
 
-          <div className="mt-2 pt-2 border-t border-slate-50 flex flex-col gap-1">
-            <button 
-              onClick={() => onViewOnMap(l)}
-              className="w-full py-2 bg-blue-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-blue-600/20"
-            >
-              <i className="fas fa-map-location-dot"></i>
-              {t("Harita Üzerinde Gör")}
-            </button>
-            <button 
-              onClick={() => handleNavigate(l.lat, l.lng)}
-              className="w-full py-2 bg-emerald-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-emerald-600/20"
-            >
-              <i className="fas fa-route"></i>
-              {t("Navigasyona Gönder")}
-            </button>
-            <PointPhotoControl pointId={l.id} pointName={l.name} enabled={expanded} initialHasPhoto={hasPhoto} />
+          <div className="mt-2 pt-2 border-t border-slate-50 flex flex-col gap-1.5">
+            {hasDescription && (
+              <div
+                onClick={() => setIsDescriptionModalOpen(true)}
+                className="px-2.5 py-1.5 bg-slate-200/70 border border-slate-300/80 rounded-lg flex items-start gap-2 cursor-pointer active:scale-[0.99] transition-all"
+                title={t("Açıklama Düzenle")}
+              >
+                <i className="fas fa-note-sticky text-[10px] text-slate-600 mt-0.5 shrink-0"></i>
+                <p className="text-[11px] font-semibold text-slate-700 leading-snug break-words line-clamp-2 flex-1">
+                  {trimmedDescription}
+                </p>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => onViewOnMap(l)}
+                className="w-full h-8 px-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[10px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer whitespace-nowrap min-w-0"
+              >
+                <i className="fas fa-map-location-dot text-[11px] shrink-0"></i>
+                <span className="truncate">{t("Haritada Gör")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate(l.lat, l.lng)}
+                className="w-full h-8 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer whitespace-nowrap min-w-0"
+              >
+                <i className="fas fa-route text-[11px] shrink-0"></i>
+                <span className="truncate">{t("Navigasyona Git")}</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <PointDescriptionControl
+                pointName={l.name}
+                description={l.description}
+                onSave={(desc) => onUpdateDescription(l.id, desc)}
+                open={isDescriptionModalOpen}
+                onOpenChange={setIsDescriptionModalOpen}
+              />
+              <PointPhotoControl
+                pointId={l.id}
+                pointName={l.name}
+                enabled={expanded}
+                initialHasPhoto={hasPhoto}
+                compact
+              />
+            </div>
             {isDeveloperMode && (
               <button 
                 onClick={() => import('./ExcelUtils').then(m => m.downloadTechnicalReport(l, settings, language))}
-                className="w-full py-2 bg-slate-600 hover:bg-slate-700 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-slate-600/20 cursor-pointer"
+                className="w-full h-8 px-2 bg-slate-600 hover:bg-slate-700 text-white rounded-lg text-[10px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer whitespace-nowrap min-w-0"
               >
-                <i className="fas fa-file-excel"></i>
-                {t("Ölçüm Raporu")}
+                <i className="fas fa-file-excel text-[11px] shrink-0"></i>
+                <span className="truncate">{t("Ölçüm Raporu")}</span>
               </button>
             )}
           </div>
@@ -293,6 +336,7 @@ const SavedLocationsList: React.FC<Props> = ({
   onDeleteFolder, 
   onRenameFolder, 
   onRenamePoint, 
+  onUpdateDescription,
   onBulkDelete, 
   onViewOnMap,
   onReorderFolders 
@@ -584,6 +628,7 @@ const SavedLocationsList: React.FC<Props> = ({
                       setDeletingPoint={setDeletingPoint} 
                       onDelete={onDelete} 
                       onRenamePoint={onRenamePoint}
+                      onUpdateDescription={onUpdateDescription}
                       onViewOnMap={onViewOnMap}
                       hasPhoto={photoPointIds.has(l.id)}
                     />

@@ -9,6 +9,7 @@ import { useLanguage } from '../utils/LanguageContext';
 import { getAccuracyColor } from '../utils/StyleUtils';
 import safeStorage from '../utils/safeStorage';
 import PointPhotoControl from './PointPhotoControl';
+import PointDescriptionControl from './PointDescriptionControl';
 
 
 // Map rendering fix for modals and dynamic recentering
@@ -76,12 +77,16 @@ interface Props {
   settings: AppSettings;
   initialShowMap?: boolean;
   onCloseMap?: () => void;
+  onUpdateDescription?: (id: string, description: string) => void;
 }
 
-const ResultCard: React.FC<Props> = ({ location, settings, initialShowMap = false, onCloseMap }) => {
+const ResultCard: React.FC<Props> = ({ location, settings, initialShowMap = false, onCloseMap, onUpdateDescription }) => {
   const { t, language } = useLanguage();
   const [showMap, setShowMap] = useState(initialShowMap);
   const [showWarning, setShowWarning] = useState(false);
+  const [isDescriptionModalOpen, setIsDescriptionModalOpen] = useState(false);
+  const trimmedDescription = (location.description || '').trim();
+  const hasDescription = trimmedDescription.length > 0;
   const [currentMapProvider, setCurrentMapProvider] = useState(() => safeStorage.getItem('default_map_provider') || 'Google Hybrid');
   const [showLayerMenu, setShowLayerMenu] = useState(false);
   const isDeveloperMode = safeStorage.getItem('developer_mode_enabled') === 'true';
@@ -226,31 +231,56 @@ const ResultCard: React.FC<Props> = ({ location, settings, initialShowMap = fals
         </div>
         
         <div className="mt-2 pt-2 border-t border-slate-100 flex flex-col gap-1.5">
-          <button 
-            onClick={() => setShowMap(true)}
-            className="w-full py-2 bg-blue-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-blue-600/20 cursor-pointer"
-          >
-            <i className="fas fa-map-location-dot"></i>
-            {t("Harita Üzerinde Gör")}
-          </button>
-          <button 
-            onClick={() => {
-              const url = `https://www.google.com/maps/dir/?api=1&destination=${location.lat},${location.lng}`;
-              window.open(url, '_blank');
-            }}
-            className="w-full py-2 bg-emerald-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-emerald-600/20 cursor-pointer"
-          >
-            <i className="fas fa-route"></i>
-            {t("Navigasyona Gönder")}
-          </button>
-          <PointPhotoControl pointId={location.id} pointName={location.name} />
+          {hasDescription && (
+            <div
+              onClick={() => setIsDescriptionModalOpen(true)}
+              className="px-2.5 py-1.5 bg-slate-100 border border-slate-200/90 rounded-lg flex items-start gap-2 cursor-pointer active:scale-[0.99] transition-all text-left"
+              title={t("Açıklama Düzenle")}
+            >
+              <i className="fas fa-note-sticky text-[10px] text-slate-600 mt-0.5 shrink-0"></i>
+              <p className="text-[11px] font-semibold text-slate-700 leading-snug break-words line-clamp-2 flex-1">
+                {trimmedDescription}
+              </p>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowMap(true)}
+              className="w-full h-8 px-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[10px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer whitespace-nowrap min-w-0"
+            >
+              <i className="fas fa-map-location-dot text-[11px] shrink-0"></i>
+              <span className="truncate">{t("Haritada Gör")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const url = `https://www.google.com/maps/dir/?api=1&destination=${location.lat},${location.lng}`;
+                window.open(url, '_blank');
+              }}
+              className="w-full h-8 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer whitespace-nowrap min-w-0"
+            >
+              <i className="fas fa-route text-[11px] shrink-0"></i>
+              <span className="truncate">{t("Navigasyona Git")}</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <PointDescriptionControl
+              pointName={location.name}
+              description={location.description}
+              onSave={(desc) => onUpdateDescription?.(location.id, desc)}
+              open={isDescriptionModalOpen}
+              onOpenChange={setIsDescriptionModalOpen}
+            />
+            <PointPhotoControl pointId={location.id} pointName={location.name} compact />
+          </div>
           {isDeveloperMode && (
             <button 
               onClick={() => import('./ExcelUtils').then(m => m.downloadTechnicalReport(location, settings, language))}
-              className="w-full py-2 bg-slate-600 hover:bg-slate-700 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-slate-600/20 cursor-pointer"
+              className="w-full h-8 px-2 bg-slate-600 hover:bg-slate-700 text-white rounded-lg text-[10px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer whitespace-nowrap min-w-0"
             >
-              <i className="fas fa-file-excel"></i>
-              {t("Ölçüm Raporu")}
+              <i className="fas fa-file-excel text-[11px] shrink-0"></i>
+              <span className="truncate">{t("Ölçüm Raporu")}</span>
             </button>
           )}
         </div>

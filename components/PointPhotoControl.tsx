@@ -10,6 +10,7 @@ interface PointPhotoControlProps {
   pointName: string;
   enabled?: boolean;
   initialHasPhoto?: boolean;
+  compact?: boolean;
 }
 
 const PointPhotoControl: React.FC<PointPhotoControlProps> = ({
@@ -17,6 +18,7 @@ const PointPhotoControl: React.FC<PointPhotoControlProps> = ({
   pointName,
   enabled = true,
   initialHasPhoto = false,
+  compact = false,
 }) => {
   const { t } = useLanguage();
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -255,20 +257,26 @@ const PointPhotoControl: React.FC<PointPhotoControlProps> = ({
             setConfirmDelete(false);
             setIsPhotoPageOpen(true);
           }}
-          className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-indigo-600/20 cursor-pointer disabled:opacity-60"
+          className={compact
+            ? "w-full h-8 px-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer disabled:opacity-60 whitespace-nowrap min-w-0"
+            : "w-full h-9 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-2 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer disabled:opacity-60"
+          }
         >
-          <i className={`fas ${isProcessing ? 'fa-spinner fa-spin' : 'fa-image'}`}></i>
-          <span>{isProcessing ? t('Fotoğraf İşleniyor...') : t('Fotoğrafı Gör')}</span>
+          <i className={`fas ${isProcessing ? 'fa-spinner fa-spin' : 'fa-image'} text-[11px] shrink-0`}></i>
+          <span className="truncate">{isProcessing ? t('Fotoğraf İşleniyor...') : t('Fotoğrafı Gör')}</span>
         </button>
       ) : (
         <button
           type="button"
           disabled={isProcessing}
           onClick={handleOpenSourcePicker}
-          className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-indigo-600/20 cursor-pointer disabled:opacity-60"
+          className={compact
+            ? "w-full h-8 px-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer disabled:opacity-60 whitespace-nowrap min-w-0"
+            : "w-full h-9 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-extrabold uppercase tracking-tight leading-none flex items-center justify-center gap-2 shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer disabled:opacity-60"
+          }
         >
-          <i className={`fas ${isProcessing ? 'fa-spinner fa-spin' : 'fa-camera'}`}></i>
-          <span>{isProcessing ? t('Fotoğraf İşleniyor...') : t('Fotoğraf Ekle')}</span>
+          <i className={`fas ${isProcessing ? 'fa-spinner fa-spin' : 'fa-camera'} text-[11px] shrink-0`}></i>
+          <span className="truncate">{isProcessing ? t('Fotoğraf İşleniyor...') : t('Fotoğraf Ekle')}</span>
         </button>
       )}
 

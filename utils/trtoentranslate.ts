@@ -1083,7 +1083,13 @@ export const trToEnMap: Record<string, string> = {
   "PDF Hazırlanıyor...": "Preparing PDF...",
   "PDF raporu oluşturulurken bir hata oluştu.": "An error occurred while generating the PDF report.",
   "Sayfa": "Page",
-  "Bu projede nokta yok": "No points in this project"
+  "Bu projede nokta yok": "No points in this project",
+  "Açıklama Ekle": "Add Note",
+  "Açıklama Düzenle": "Edit Note",
+  "Nokta Açıklaması": "Point Note",
+  "Nokta ile ilgili not veya açıklama yazın...": "Write a note or description for this point...",
+  "Kaydet": "Save",
+  "Navigasyona Git": "Navigate"
 };
 
 /**
