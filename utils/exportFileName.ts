@@ -1,6 +1,6 @@
 const INVALID_FILENAME_CHARS_RE = /[<>:"/\\|?*\x00-\x1f]/g;
 
-export type ExportFilePrefix = 'KML' | 'KMZ' | 'XLSX' | 'TXT' | 'SHP' | 'JPG';
+export type ExportFilePrefix = 'KML' | 'KMZ' | 'XLSX' | 'TXT' | 'SHP' | 'JPG' | 'PDF';
 
 export const sanitizeFileNameBase = (rawName: string, fallback: string = 'Proje'): string => {
   const cleaned = (rawName || '')

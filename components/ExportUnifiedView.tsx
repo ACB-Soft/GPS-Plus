@@ -21,6 +21,9 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
   const [isExportingKmz, setIsExportingKmz] = useState(false);
   const [isExportingPhotos, setIsExportingPhotos] = useState(false);
   const [photoExportError, setPhotoExportError] = useState<string | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [pdfProgressText, setPdfProgressText] = useState<string>('');
+  const [pdfExportError, setPdfExportError] = useState<string | null>(null);
   const isDeveloperMode = safeStorage.getItem('developer_mode_enabled') === 'true';
   const uniqueFolders: string[] = Array.from(new Set(locations.map(l => l.folderName)));
   const [selectedFolder, setSelectedFolder] = useState<string>(uniqueFolders.length > 0 ? uniqueFolders[0] : '');
@@ -31,6 +34,7 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
   // Reset selected point when folder changes
   React.useEffect(() => {
     setPhotoExportError(null);
+    setPdfExportError(null);
     const points = locations.filter(l => l.folderName === selectedFolder);
     if (points.length > 0) {
       setSelectedPointId(points[0].id);
@@ -42,6 +46,7 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
   const getFiltered = () => filteredPoints;
   const projectPhotoCount = filteredPoints.filter(p => photoPointIds.has(p.id)).length;
   const hasPhotosInSelection = projectPhotoCount > 0;
+  const hasPointsInSelection = filteredPoints.length > 0;
 
   const handleGoogleEarthExport = async () => {
     if (!hasSelection || isExportingKmz) return;
@@ -63,6 +68,24 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
       setPhotoExportError(err?.message || 'Fotoğraflar ZIP olarak indirilirken bir hata oluştu.');
     } finally {
       setIsExportingPhotos(false);
+    }
+  };
+
+  const handlePointReportPdfExport = async () => {
+    if (!hasSelection || !hasPointsInSelection || isExportingPdf) return;
+    setPdfExportError(null);
+    setPdfProgressText(t("PDF Hazırlanıyor..."));
+    setIsExportingPdf(true);
+    try {
+      const { downloadPointReportPDF } = await import('./PdfReportUtils');
+      await downloadPointReportPDF(getFiltered(), settings, language, (msg) => {
+        setPdfProgressText(msg);
+      });
+    } catch (err: any) {
+      setPdfExportError(err?.message || t("PDF raporu oluşturulurken bir hata oluştu."));
+    } finally {
+      setIsExportingPdf(false);
+      setPdfProgressText('');
     }
   };
 
@@ -183,6 +206,44 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
             )}
           </div>
         </button>
+
+        <button 
+          onClick={handlePointReportPdfExport} 
+          disabled={!hasSelection || !hasPointsInSelection || isExportingPdf} 
+          className={`w-full py-2.5 md:py-3.5 px-6 text-white rounded-xl md:rounded-2xl font-black text-sm md:text-base uppercase flex items-center gap-5 transition-all duration-300 ${
+            hasSelection && hasPointsInSelection && !isExportingPdf
+              ? 'bg-rose-700 hover:bg-rose-800 shadow-md shadow-rose-950/15 active:scale-[0.98] cursor-pointer'
+              : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
+          }`}
+        >
+          <div className="w-8 h-8 md:w-10 md:h-10 rounded-xl bg-white/15 flex items-center justify-center backdrop-blur-md border border-white/25 shrink-0">
+            <i className={`fas ${isExportingPdf ? 'fa-spinner fa-spin' : 'fa-file-pdf'} text-xl`}></i>
+          </div>
+          <div className="flex flex-col items-start text-left min-w-0">
+            <span className="tracking-tight whitespace-nowrap truncate max-w-full">
+              {isExportingPdf ? (pdfProgressText || t("PDF Hazırlanıyor...")) : t("Nokta Raporu (.PDF)")}
+            </span>
+            {hasSelection && !isExportingPdf && (
+              <span className={`text-[10px] font-bold tracking-wide normal-case tabular-nums ${hasPointsInSelection ? 'text-rose-100' : 'text-slate-600'}`}>
+                {hasPointsInSelection ? `${filteredPoints.length} ${t("Nokta")} · ${Math.ceil(filteredPoints.length / 2)} ${t("Sayfa")}` : t("Bu projede nokta yok")}
+              </span>
+            )}
+          </div>
+        </button>
+
+        {pdfExportError && (
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-center justify-between gap-2 text-rose-700">
+            <span className="text-xs font-bold leading-snug">{t(pdfExportError)}</span>
+            <button
+              type="button"
+              onClick={() => setPdfExportError(null)}
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center text-rose-500 hover:text-rose-700 rounded-lg cursor-pointer"
+              aria-label={t("Kapat")}
+            >
+              <i className="fas fa-times text-xs"></i>
+            </button>
+          </div>
+        )}
 
         {photoExportError && (
           <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-center justify-between gap-2 text-rose-700">

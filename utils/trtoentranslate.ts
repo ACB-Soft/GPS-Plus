@@ -1078,7 +1078,12 @@ export const trToEnMap: Record<string, string> = {
   "Mesafe + Bölge": "Distance + Sector",
   "Trilaterasyon": "Trilateration",
   "kare": "sq",
-  "İşaretli başlangıç noktasından yola çıkıp mesafe, yön ve açı ipuçlarıyla P1, P2... poligon noktalarını bulun.": "Start from the marked reference point and locate benchmark targets P1, P2... using distance, direction, and bearing cues."
+  "İşaretli başlangıç noktasından yola çıkıp mesafe, yön ve açı ipuçlarıyla P1, P2... poligon noktalarını bulun.": "Start from the marked reference point and locate benchmark targets P1, P2... using distance, direction, and bearing cues.",
+  "Nokta Raporu (.PDF)": "Point Report (.PDF)",
+  "PDF Hazırlanıyor...": "Preparing PDF...",
+  "PDF raporu oluşturulurken bir hata oluştu.": "An error occurred while generating the PDF report.",
+  "Sayfa": "Page",
+  "Bu projede nokta yok": "No points in this project"
 };
 
 /**
