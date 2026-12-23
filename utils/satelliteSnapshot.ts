@@ -220,21 +220,21 @@ const drawAccuracyCircle = (
     const rawRadiusPx = accuracyMeters * pxPerMeter;
     const clampedRadiusPx = Math.max(8 * k, rawRadiusPx);
 
-    // Translucent accuracy circle fill (matching app KML blue accuracy circle)
-    ctx.fillStyle = 'rgba(59, 130, 246, 0.22)';
+    // Translucent yellow accuracy circle fill
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.24)';
     ctx.beginPath();
     ctx.arc(cx, cy, clampedRadiusPx, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle white outer halo for visibility over dark terrain
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    // Subtle dark outer halo for visibility over both bright terrain and offline grid
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
     ctx.lineWidth = 5 * k;
     ctx.beginPath();
     ctx.arc(cx, cy, clampedRadiusPx, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Crisp blue accuracy boundary stroke
-    ctx.strokeStyle = '#2563EB';
+    // Crisp yellow accuracy boundary stroke
+    ctx.strokeStyle = '#FACC15';
     ctx.lineWidth = 2.6 * k;
     ctx.beginPath();
     ctx.arc(cx, cy, clampedRadiusPx, 0, Math.PI * 2);
