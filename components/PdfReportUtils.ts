@@ -531,16 +531,17 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
   mapFrame.appendChild(mapImg);
   colMap.appendChild(mapFrame);
 
+  const coverageLabel = `${item.snapshot.coverageMeters} m × ${item.snapshot.coverageMeters} m`;
   const sourceCaption =
     item.snapshot.source === 'google'
-      ? '250 m × 250 m'
+      ? coverageLabel
       : item.snapshot.source === 'esri'
         ? isEN
-          ? '250 m × 250 m · Fallback'
-          : '250 m × 250 m · Yedek'
+          ? `${coverageLabel} · Fallback`
+          : `${coverageLabel} · Yedek`
         : isEN
-          ? '250 m × 250 m · Offline grid'
-          : '250 m × 250 m · Çevrimdışı';
+          ? `${coverageLabel} · Offline grid`
+          : `${coverageLabel} · Çevrimdışı`;
 
   colMap.appendChild(
     el(
@@ -1086,8 +1087,8 @@ export const downloadPointReportPDF = async (
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
       const pageDataUrl = await toJpeg(pageEl, {
-        quality: 0.92,
-        pixelRatio: 2.2,
+        quality: 0.95,
+        pixelRatio: 2.8,
         backgroundColor: '#FFFFFF',
         width: A4_WIDTH_PX,
         height: A4_HEIGHT_PX,

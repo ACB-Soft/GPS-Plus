@@ -7,8 +7,8 @@ export interface SatelliteSnapshotResult {
 }
 
 const TILE_SIZE = 256;
-const OUTPUT_SIZE_PX = 760;
-const COVERAGE_METERS = 250;
+const OUTPUT_SIZE_PX = 1024;
+const COVERAGE_METERS = 100;
 const HALF_COVERAGE_METERS = COVERAGE_METERS / 2;
 
 const latLngToWorldPixel = (lat: number, lng: number, zoom: number): { x: number; y: number } => {
@@ -25,15 +25,16 @@ const getMetersPerPixel = (lat: number, zoom: number): number => {
   return (156543.03392 * Math.cos((clampedLat * Math.PI) / 180)) / Math.pow(2, zoom);
 };
 
-const chooseOptimalZoom = (lat: number): number => {
-  // Zoom 18 gives crisp ~0.45 m/px coverage everywhere with reliable rural/urban availability
-  for (let z = 18; z >= 15; z -= 1) {
+const getCandidateZooms = (lat: number): number[] => {
+  // Prefer maximum native detail (z=20 ~0.11 m/px), with clean fallbacks for rural areas
+  const candidates: number[] = [];
+  for (let z = 20; z >= 17; z -= 1) {
     const rawPx = COVERAGE_METERS / getMetersPerPixel(lat, z);
-    if (rawPx <= TILE_SIZE * 4.5) {
-      return z;
+    if (rawPx <= TILE_SIZE * 5.5) {
+      candidates.push(z);
     }
   }
-  return 16;
+  return candidates.length > 0 ? candidates : [19, 18, 17];
 };
 
 interface FetchedTileImage {
@@ -146,15 +147,30 @@ const fetchProxiedTile = async (
 };
 
 const drawOfflineGridBackground = (ctx: CanvasRenderingContext2D, size: number) => {
+  const k = size / 760;
   ctx.fillStyle = '#F1F5F9';
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle 25m minor grid (10 divisions across 250m)
-  const step25 = size / 10;
+  // Subtle 10m minor grid (10 divisions across 100m)
+  const step10 = size / 10;
   ctx.strokeStyle = '#E2E8F0';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1 * k;
   ctx.beginPath();
   for (let i = 1; i < 10; i += 1) {
+    const p = i * step10;
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, size);
+    ctx.moveTo(0, p);
+    ctx.lineTo(size, p);
+  }
+  ctx.stroke();
+
+  // Stronger 25m major grid (4 divisions across 100m)
+  const step25 = size / 4;
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 1.5 * k;
+  ctx.beginPath();
+  for (let i = 1; i < 4; i += 1) {
     const p = i * step25;
     ctx.moveTo(p, 0);
     ctx.lineTo(p, size);
@@ -163,27 +179,13 @@ const drawOfflineGridBackground = (ctx: CanvasRenderingContext2D, size: number) 
   }
   ctx.stroke();
 
-  // Stronger 50m major grid (5 divisions across 250m)
-  const step50 = size / 5;
-  ctx.strokeStyle = '#CBD5E1';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  for (let i = 1; i < 5; i += 1) {
-    const p = i * step50;
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, size);
-    ctx.moveTo(0, p);
-    ctx.lineTo(size, p);
-  }
-  ctx.stroke();
-
-  // Reference concentric circles (50m and 100m radii)
+  // Reference concentric circles (20m and 40m radii inside 100m x 100m frame)
   const c = size / 2;
   ctx.save();
   ctx.strokeStyle = 'rgba(71, 85, 105, 0.25)';
-  ctx.setLineDash([6, 6]);
-  ctx.lineWidth = 1.5;
-  for (const radiusMeters of [50, 100]) {
+  ctx.setLineDash([6 * k, 6 * k]);
+  ctx.lineWidth = 1.5 * k;
+  for (const radiusMeters of [20, 40]) {
     const r = (radiusMeters / COVERAGE_METERS) * size;
     ctx.beginPath();
     ctx.arc(c, c, r, 0, Math.PI * 2);
@@ -197,12 +199,13 @@ const drawAccuracyCircle = (
   size: number,
   accuracyMeters?: number
 ) => {
+  const k = size / 760;
   const c = size / 2;
   ctx.save();
 
   if (accuracyMeters && accuracyMeters > 0 && !isNaN(accuracyMeters)) {
     const rawRadiusPx = (accuracyMeters / COVERAGE_METERS) * size;
-    const clampedRadiusPx = Math.max(8, rawRadiusPx);
+    const clampedRadiusPx = Math.max(8 * k, rawRadiusPx);
 
     // Translucent accuracy circle fill (matching app KML blue accuracy circle)
     ctx.fillStyle = 'rgba(59, 130, 246, 0.22)';
@@ -212,14 +215,14 @@ const drawAccuracyCircle = (
 
     // Subtle white outer halo for visibility over dark terrain
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 5 * k;
     ctx.beginPath();
     ctx.arc(c, c, clampedRadiusPx, 0, Math.PI * 2);
     ctx.stroke();
 
     // Crisp blue accuracy boundary stroke
     ctx.strokeStyle = '#2563EB';
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.6 * k;
     ctx.beginPath();
     ctx.arc(c, c, clampedRadiusPx, 0, Math.PI * 2);
     ctx.stroke();
@@ -228,20 +231,21 @@ const drawAccuracyCircle = (
   // Exact center coordinate marker dot
   ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
-  ctx.arc(c, c, 7.5, 0, Math.PI * 2);
+  ctx.arc(c, c, 7.5 * k, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#2563EB';
   ctx.beginPath();
-  ctx.arc(c, c, 4.8, 0, Math.PI * 2);
+  ctx.arc(c, c, 4.8 * k, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
 };
 
 const drawNorthArrow = (ctx: CanvasRenderingContext2D, size: number, label: string) => {
-  const boxSize = 68;
-  const cx = size - 20 - boxSize / 2;
-  const cy = 20 + boxSize / 2;
+  const k = size / 760;
+  const boxSize = 68 * k;
+  const cx = size - 20 * k - boxSize / 2;
+  const cy = 20 * k + boxSize / 2;
 
   ctx.save();
   // Translucent dark backdrop for universal legibility over satellite imagery
@@ -250,21 +254,21 @@ const drawNorthArrow = (ctx: CanvasRenderingContext2D, size: number, label: stri
   ctx.arc(cx, cy, boxSize / 2, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.5 * k;
   ctx.stroke();
 
   // North label
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 16px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = `700 ${Math.round(16 * k)}px "Plus Jakarta Sans", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, cx, cy - 16);
+  ctx.fillText(label, cx, cy - 16 * k);
 
   // Two-tone directional arrow pointer
-  const tipY = cy - 4;
-  const baseY = cy + 20;
-  const wingX = 11;
-  const notchY = cy + 13;
+  const tipY = cy - 4 * k;
+  const baseY = cy + 20 * k;
+  const wingX = 11 * k;
+  const notchY = cy + 13 * k;
 
   // Left (white)
   ctx.fillStyle = '#FFFFFF';
@@ -288,23 +292,24 @@ const drawNorthArrow = (ctx: CanvasRenderingContext2D, size: number, label: stri
 };
 
 const drawScaleBar = (ctx: CanvasRenderingContext2D, size: number) => {
-  const barMeters = 50;
-  const barWidth = (barMeters / COVERAGE_METERS) * size; // Exact 20% of 250m frame
+  const k = size / 760;
+  const barMeters = 20;
+  const barWidth = (barMeters / COVERAGE_METERS) * size; // Exact 20% of 100m frame
   const halfWidth = barWidth / 2;
-  const padX = 16;
-  const panelX = 16;
+  const padX = 16 * k;
+  const panelX = 16 * k;
   const panelW = barWidth + padX * 2;
-  const panelH = 44;
-  const panelY = size - 16 - panelH;
+  const panelH = 44 * k;
+  const panelY = size - 16 * k - panelH;
   const barX = panelX + padX;
-  const barY = panelY + 26;
-  const barH = 8;
+  const barY = panelY + 26 * k;
+  const barH = 8 * k;
 
   ctx.save();
   ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
   ctx.fillRect(panelX, panelY, panelW, panelH);
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1 * k;
   ctx.strokeRect(panelX, panelY, panelW, panelH);
 
   // Alternating black/white metric scale bar
@@ -313,20 +318,20 @@ const drawScaleBar = (ctx: CanvasRenderingContext2D, size: number) => {
   ctx.fillStyle = '#0F172A';
   ctx.fillRect(barX + halfWidth, barY, halfWidth, barH);
   ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.5 * k;
   ctx.strokeRect(barX, barY, barWidth, barH);
 
   // Labels
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 13px "JetBrains Mono", monospace';
+  ctx.font = `700 ${Math.round(13 * k)}px "JetBrains Mono", monospace`;
   ctx.textBaseline = 'bottom';
 
   ctx.textAlign = 'left';
-  ctx.fillText('0', barX, barY - 4);
+  ctx.fillText('0', barX, barY - 4 * k);
   ctx.textAlign = 'center';
-  ctx.fillText('25', barX + halfWidth, barY - 4);
+  ctx.fillText('10', barX + halfWidth, barY - 4 * k);
   ctx.textAlign = 'right';
-  ctx.fillText('50 m', barX + barWidth, barY - 4);
+  ctx.fillText('20 m', barX + barWidth, barY - 4 * k);
 
   ctx.restore();
 };
@@ -337,6 +342,7 @@ const drawAttribution = (
   source: SatelliteSnapshotSource,
   lang: string
 ) => {
+  const k = size / 760;
   const text =
     source === 'google'
       ? '© Google'
@@ -347,20 +353,20 @@ const drawAttribution = (
           : 'Çevrimdışı Izgara';
 
   ctx.save();
-  ctx.font = '600 12px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = `600 ${Math.round(12 * k)}px "Plus Jakarta Sans", system-ui, sans-serif`;
   const metrics = ctx.measureText(text);
-  const padX = 8;
+  const padX = 8 * k;
   const boxW = metrics.width + padX * 2;
-  const boxH = 22;
-  const x = size - 16 - boxW;
-  const y = size - 16 - boxH;
+  const boxH = 22 * k;
+  const x = size - 16 * k - boxW;
+  const y = size - 16 * k - boxH;
 
   ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
   ctx.fillRect(x, y, boxW, boxH);
   ctx.fillStyle = '#F8FAFC';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, x + boxW / 2, y + boxH / 2 + 0.5);
+  ctx.fillText(text, x + boxW / 2, y + boxH / 2 + 0.5 * k);
   ctx.restore();
 };
 
@@ -402,65 +408,89 @@ export const generateSatelliteSnapshot = async (
   let source: SatelliteSnapshotSource = 'grid';
 
   try {
-    const zoom = chooseOptimalZoom(lat);
-    const center = latLngToWorldPixel(lat, lng, zoom);
-    const metersPerPx = getMetersPerPixel(lat, zoom);
-    const halfSpanPx = HALF_COVERAGE_METERS / metersPerPx;
+    const candidateZooms = getCandidateZooms(lat);
+    let stitched = false;
 
-    const minWorldX = center.x - halfSpanPx;
-    const minWorldY = center.y - halfSpanPx;
-    const maxWorldX = center.x + halfSpanPx;
-    const maxWorldY = center.y + halfSpanPx;
+    for (const zoom of candidateZooms) {
+      const center = latLngToWorldPixel(lat, lng, zoom);
+      const metersPerPx = getMetersPerPixel(lat, zoom);
+      const halfSpanPx = HALF_COVERAGE_METERS / metersPerPx;
 
-    const startTileX = Math.floor(minWorldX / TILE_SIZE);
-    const endTileX = Math.floor(maxWorldX / TILE_SIZE);
-    const startTileY = Math.floor(minWorldY / TILE_SIZE);
-    const endTileY = Math.floor(maxWorldY / TILE_SIZE);
+      const minWorldX = center.x - halfSpanPx;
+      const minWorldY = center.y - halfSpanPx;
+      const maxWorldX = center.x + halfSpanPx;
+      const maxWorldY = center.y + halfSpanPx;
 
-    const tileCoords: { x: number; y: number }[] = [];
-    for (let ty = startTileY; ty <= endTileY; ty += 1) {
-      for (let tx = startTileX; tx <= endTileX; tx += 1) {
-        tileCoords.push({ x: tx, y: ty });
+      const startTileX = Math.floor(minWorldX / TILE_SIZE);
+      const endTileX = Math.floor(maxWorldX / TILE_SIZE);
+      const startTileY = Math.floor(minWorldY / TILE_SIZE);
+      const endTileY = Math.floor(maxWorldY / TILE_SIZE);
+
+      // Probe center tile first so unavailable high zoom levels fall back instantly
+      const centerTileX = Math.floor(center.x / TILE_SIZE);
+      const centerTileY = Math.floor(center.y / TILE_SIZE);
+      const probeTile = await fetchProxiedTile(zoom, centerTileX, centerTileY);
+      if (!probeTile) {
+        continue;
+      }
+
+      const remainingCoords: { x: number; y: number }[] = [];
+      for (let ty = startTileY; ty <= endTileY; ty += 1) {
+        for (let tx = startTileX; tx <= endTileX; tx += 1) {
+          if (tx === centerTileX && ty === centerTileY) continue;
+          remainingCoords.push({ x: tx, y: ty });
+        }
+      }
+
+      const fetchedRemaining = await runWithConcurrency(remainingCoords, 8, (coord) =>
+        fetchProxiedTile(zoom, coord.x, coord.y)
+      );
+      const validTiles: FetchedTileImage[] = [
+        probeTile,
+        ...fetchedRemaining.filter((item): item is FetchedTileImage => item !== null),
+      ];
+
+      const totalExpected = remainingCoords.length + 1;
+      // On maximum zoom, require complete tile coverage so no blank patches appear
+      if (zoom === candidateZooms[0] && validTiles.length < totalExpected && candidateZooms.length > 1) {
+        continue;
+      }
+
+      if (validTiles.length > 0) {
+        const stitchW = (endTileX - startTileX + 1) * TILE_SIZE;
+        const stitchH = (endTileY - startTileY + 1) * TILE_SIZE;
+        const stitchCanvas = document.createElement('canvas');
+        stitchCanvas.width = stitchW;
+        stitchCanvas.height = stitchH;
+        const sCtx = stitchCanvas.getContext('2d');
+
+        if (sCtx) {
+          sCtx.fillStyle = '#E2E8F0';
+          sCtx.fillRect(0, 0, stitchW, stitchH);
+
+          for (const tile of validTiles) {
+            const dx = (tile.tileX - startTileX) * TILE_SIZE;
+            const dy = (tile.tileY - startTileY) * TILE_SIZE;
+            sCtx.drawImage(tile.image, dx, dy, TILE_SIZE, TILE_SIZE);
+          }
+
+          const cropX = minWorldX - startTileX * TILE_SIZE;
+          const cropY = minWorldY - startTileY * TILE_SIZE;
+          const cropSize = halfSpanPx * 2;
+
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(stitchCanvas, cropX, cropY, cropSize, cropSize, 0, 0, OUTPUT_SIZE_PX, OUTPUT_SIZE_PX);
+
+          const usedEsri = validTiles.some((t) => t.source === 'esri');
+          source = usedEsri ? 'esri' : 'google';
+          stitched = true;
+          break;
+        }
       }
     }
 
-    const fetched = await runWithConcurrency(tileCoords, 6, (coord) =>
-      fetchProxiedTile(zoom, coord.x, coord.y)
-    );
-    const validTiles = fetched.filter((item): item is FetchedTileImage => item !== null);
-
-    if (validTiles.length > 0) {
-      const stitchW = (endTileX - startTileX + 1) * TILE_SIZE;
-      const stitchH = (endTileY - startTileY + 1) * TILE_SIZE;
-      const stitchCanvas = document.createElement('canvas');
-      stitchCanvas.width = stitchW;
-      stitchCanvas.height = stitchH;
-      const sCtx = stitchCanvas.getContext('2d');
-
-      if (sCtx) {
-        sCtx.fillStyle = '#E2E8F0';
-        sCtx.fillRect(0, 0, stitchW, stitchH);
-
-        for (const tile of validTiles) {
-          const dx = (tile.tileX - startTileX) * TILE_SIZE;
-          const dy = (tile.tileY - startTileY) * TILE_SIZE;
-          sCtx.drawImage(tile.image, dx, dy, TILE_SIZE, TILE_SIZE);
-        }
-
-        const cropX = minWorldX - startTileX * TILE_SIZE;
-        const cropY = minWorldY - startTileY * TILE_SIZE;
-        const cropSize = halfSpanPx * 2;
-
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(stitchCanvas, cropX, cropY, cropSize, cropSize, 0, 0, OUTPUT_SIZE_PX, OUTPUT_SIZE_PX);
-
-        const usedEsri = validTiles.some((t) => t.source === 'esri');
-        source = usedEsri ? 'esri' : 'google';
-      } else {
-        drawOfflineGridBackground(ctx, OUTPUT_SIZE_PX);
-      }
-    } else {
+    if (!stitched) {
       drawOfflineGridBackground(ctx, OUTPUT_SIZE_PX);
     }
   } catch {
@@ -476,11 +506,11 @@ export const generateSatelliteSnapshot = async (
 
   // Subtle crisp outer border
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = Math.max(2, Math.round(2 * (OUTPUT_SIZE_PX / 760)));
   ctx.strokeRect(1, 1, OUTPUT_SIZE_PX - 2, OUTPUT_SIZE_PX - 2);
 
   return {
-    dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+    dataUrl: canvas.toDataURL('image/jpeg', 0.94),
     source,
     coverageMeters: COVERAGE_METERS,
   };
