@@ -225,7 +225,7 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
             </span>
             {hasSelection && !isExportingPdf && (
               <span className={`text-[9.5px] leading-tight font-bold tracking-wide normal-case tabular-nums ${hasPointsInSelection ? 'text-rose-100' : 'text-slate-600'}`}>
-                {hasPointsInSelection ? `${filteredPoints.length} ${t("Nokta")} · ${Math.ceil(filteredPoints.length / 2)} ${t("Sayfa")}` : t("Bu projede nokta yok")}
+                {hasPointsInSelection ? `${filteredPoints.length} ${t("Nokta")} · ${Math.ceil(filteredPoints.length / 3)} ${t("Sayfa")}` : t("Bu projede nokta yok")}
               </span>
             )}
           </div>
