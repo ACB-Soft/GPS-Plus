@@ -20,7 +20,8 @@ export default defineConfig(({ mode }) => {
           includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
           workbox: {
             maximumFileSizeToCacheInBytes: 5000000,
-            globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,eot}']
+            globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,eot}'],
+            navigateFallbackDenylist: [/^\/api\//]
           },
           manifest: {
             name: 'GPS Plus',

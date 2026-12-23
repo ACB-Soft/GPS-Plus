@@ -6,6 +6,7 @@ import { getEllipsoidalHeight, getGeoidInfo } from './GeoidUtils';
 import { getPointPhotosByIds } from '../utils/idbStorage';
 import { buildExportFileName } from '../utils/exportFileName';
 import { generateSatelliteSnapshot, SatelliteSnapshotResult } from '../utils/satelliteSnapshot';
+import { calculateMaxDistance } from '../utils/MathUtils';
 
 const A4_WIDTH_PX = 794;
 const A4_HEIGHT_PX = 1123;
@@ -51,10 +52,42 @@ interface PreparedPointData {
   methodText: string;
   deviceText: string;
   noteText: string;
+  reliabilityLabel: string;
+  reliabilityColor: string;
   snapshot: SatelliteSnapshotResult;
   photoDataUrl: string | null;
   photoDimsText: string | null;
 }
+
+const getPointReliability = (
+  loc: SavedLocation,
+  isEN: boolean
+): { label: string; color: string } => {
+  const samples = loc.samples || [];
+  const avgSensorAcc =
+    samples.length > 0
+      ? samples.reduce((sum, s) => sum + s.accuracy, 0) / samples.length
+      : loc.accuracy;
+  const maxSpread = samples.length >= 2 ? calculateMaxDistance(samples) : 0;
+  const samplesCount = samples.length;
+
+  if (avgSensorAcc > 20 || maxSpread > 20 || maxSpread > avgSensorAcc * 3) {
+    return {
+      label: isEN ? 'UNRELIABLE' : 'GÜVENSİZ',
+      color: '#B91C1C',
+    };
+  }
+  if (avgSensorAcc <= 10 && maxSpread <= 5 && samplesCount >= 15 && maxSpread <= avgSensorAcc) {
+    return {
+      label: isEN ? 'RELIABLE' : 'GÜVENLİ',
+      color: '#047857',
+    };
+  }
+  return {
+    label: isEN ? 'MEDIUM RELIABILITY' : 'ORTA GÜVEN',
+    color: '#B45309',
+  };
+};
 
 const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -325,23 +358,22 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
 
   const leftTitle = el('div', {
     display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'center',
+    alignItems: 'baseline',
+    gap: '8px',
     minWidth: '0',
   });
 
-  const kicker = el(
-    'div',
+  const indexEl = el(
+    'span',
     {
-      fontSize: '8px',
+      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+      fontSize: '11px',
       fontWeight: '700',
-      letterSpacing: '0.09em',
-      textTransform: 'uppercase',
       color: '#64748B',
-      lineHeight: '1.1',
-      marginBottom: '2px',
+      fontVariantNumeric: 'tabular-nums',
+      flexShrink: '0',
     },
-    isEN ? `Point Monument  ·  #${String(item.index).padStart(2, '0')}` : `Nokta Röperi  ·  #${String(item.index).padStart(2, '0')}`
+    `#${String(item.index).padStart(2, '0')}`
   );
 
   const nameEl = el(
@@ -355,18 +387,18 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
       overflow: 'hidden',
       textOverflow: 'ellipsis',
       whiteSpace: 'nowrap',
-      maxWidth: '300px',
+      maxWidth: '340px',
     },
     item.location.name || (isEN ? 'Unnamed Point' : 'İsimsiz Nokta')
   );
 
-  leftTitle.appendChild(kicker);
+  leftTitle.appendChild(indexEl);
   leftTitle.appendChild(nameEl);
 
   const rightMeta = el('div', {
     display: 'flex',
     alignItems: 'center',
-    gap: '7px',
+    gap: '8px',
     fontSize: '10px',
     color: '#475569',
     whiteSpace: 'nowrap',
@@ -375,24 +407,20 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
 
   const metaDate = el('span', { fontVariantNumeric: 'tabular-nums', fontWeight: '500' }, item.dateTimeLabel);
   const sep1 = el('span', { color: '#CBD5E1' }, '·');
-  const metaSys = el('span', { fontWeight: '600', color: '#1E3A5F' }, `ITRF96 ${item.itrfZone}`);
-  const sep2 = el('span', { color: '#CBD5E1' }, '·');
-  const metaAcc = el(
+  const metaRel = el(
     'span',
     {
-      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+      fontSize: '9.5px',
       fontWeight: '700',
-      color: '#0F172A',
-      fontVariantNumeric: 'tabular-nums',
+      letterSpacing: '0.03em',
+      color: item.reliabilityColor,
     },
-    item.horizAccText
+    item.reliabilityLabel
   );
 
   rightMeta.appendChild(metaDate);
   rightMeta.appendChild(sep1);
-  rightMeta.appendChild(metaSys);
-  rightMeta.appendChild(sep2);
-  rightMeta.appendChild(metaAcc);
+  rightMeta.appendChild(metaRel);
 
   header.appendChild(leftTitle);
   header.appendChild(rightMeta);
@@ -441,44 +469,35 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
 
   ledgerTop.appendChild(el('div', { height: '1px', backgroundColor: '#E2E8F0' }));
 
-  // Elevation & Geoid section
+  // Elevation & Geoid section (Ellipsoidal -> Undulation -> Orthometric)
   const secElev = el('div', { display: 'flex', flexDirection: 'column' });
   secElev.appendChild(createLedgerSectionTitle(isEN ? 'Elevation & Geoid' : 'Yükseklik ve Jeoid'));
   secElev.appendChild(createLedgerRow(isEN ? 'Ellipsoidal (h)' : 'Elipsoid (h)', item.ellipsoidText, item.ellipsoidText === '—' ? '' : 'm'));
+  secElev.appendChild(createLedgerRow(isEN ? 'Undulation (N)' : 'Ondülasyon (N)', item.undulationText, item.undulationText === '—' ? '' : 'm'));
   secElev.appendChild(createLedgerRow(isEN ? 'Orthometric (H)' : 'Ortometrik (H)', item.orthometricText, item.orthometricText === '—' ? '' : 'm'));
-  secElev.appendChild(
-    createLedgerRow(
-      isEN ? 'Undulation (N)' : 'Ondülasyon (N)',
-      item.undulationText,
-      item.undulationText === '—' ? '' : `m`
-    )
-  );
   ledgerTop.appendChild(secElev);
 
   colLedger.appendChild(ledgerTop);
 
-  // Tiny note about recorded coordinate system / geoid model
-  const sysFooterText =
-    item.location.coordinateSystem && item.location.coordinateSystem !== item.itrfSystem
-      ? `${isEN ? 'Recorded' : 'Kayıt'}: ${item.recordedSystemLabel}  ·  ${isEN ? 'Geoid' : 'Jeoid'}: ${item.geoidModel}`
-      : `${isEN ? 'Geoid Model' : 'Jeoid Modeli'}: ${item.geoidModel}`;
-
-  const sysFooter = el(
-    'div',
-    {
-      fontSize: '8.5px',
-      fontWeight: '500',
-      color: '#64748B',
-      borderTop: '1px solid #F1F5F9',
-      paddingTop: '5px',
-      lineHeight: '1.3',
-      whiteSpace: 'nowrap',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
-    },
-    sysFooterText
-  );
-  colLedger.appendChild(sysFooter);
+  // Only show recorded system note if it differs from the displayed ITRF96 system
+  if (item.location.coordinateSystem && item.location.coordinateSystem !== item.itrfSystem) {
+    const sysFooter = el(
+      'div',
+      {
+        fontSize: '8.5px',
+        fontWeight: '500',
+        color: '#64748B',
+        borderTop: '1px solid #F1F5F9',
+        paddingTop: '5px',
+        lineHeight: '1.3',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      },
+      `${isEN ? 'Recorded' : 'Kayıt'}: ${item.recordedSystemLabel}`
+    );
+    colLedger.appendChild(sysFooter);
+  }
 
   // Column 2: 500m x 500m Satellite Map (218px)
   const colMap = el('div', {
@@ -501,7 +520,7 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
         height: '14px',
         lineHeight: '14px',
       },
-      isEN ? 'Satellite View · 500×500 m' : 'Uydu Görüntüsü · 500×500 m'
+      isEN ? 'Satellite View' : 'Uydu Görüntüsü'
     )
   );
 
@@ -529,16 +548,14 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
 
   const sourceCaption =
     item.snapshot.source === 'google'
-      ? isEN
-        ? 'Google Satellite · Center locked'
-        : 'Google Uydu · Merkez odaklı'
+      ? '500 m × 500 m'
       : item.snapshot.source === 'esri'
         ? isEN
-          ? 'Esri Imagery (fallback)'
-          : 'Esri Uydu (yedek kaynak)'
+          ? '500 m × 500 m · Fallback'
+          : '500 m × 500 m · Yedek'
         : isEN
-          ? 'Offline coordinate grid'
-          : 'Çevrimdışı koordinat ızgarası';
+          ? '500 m × 500 m · Offline grid'
+          : '500 m × 500 m · Çevrimdışı';
 
   colMap.appendChild(
     el(
@@ -661,11 +678,7 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
   metaGrid.appendChild(createMetaCell(isEN ? 'Horiz. Acc.' : 'Yatay Hass.', item.horizAccText, true));
   metaGrid.appendChild(createMetaCell(isEN ? 'Vert. Acc.' : 'Düşey Hass.', item.vertAccText, true));
   metaGrid.appendChild(createMetaCell(isEN ? 'Duration / Samples' : 'Süre / Örnek', item.durationSamplesText, true));
-  const datumGeoidLabel =
-    item.geoidModel && item.geoidModel !== '—'
-      ? `WGS84 · ITRF96 · ${item.geoidModel}`
-      : 'WGS84 · ITRF96';
-  metaGrid.appendChild(createMetaCell(isEN ? 'Datum / Geoid' : 'Datum / Jeoid', datumGeoidLabel));
+  metaGrid.appendChild(createMetaCell(isEN ? 'Geoid Model' : 'Jeoid Modeli', item.geoidModel));
   metaGrid.appendChild(createMetaCell(isEN ? 'Method' : 'Hesap Yöntemi', item.methodText));
   bottom.appendChild(metaGrid);
 
@@ -768,7 +781,6 @@ const buildPointCardElement = (item: PreparedPointData, lang: string): HTMLEleme
 const buildPageElement = (
   items: PreparedPointData[],
   projectName: string,
-  generatedAtLabel: string,
   pageNumber: number,
   totalPages: number,
   lang: string
@@ -788,70 +800,55 @@ const buildPageElement = (
     overflow: 'hidden',
   });
 
-  // ── Running Header (34px + 11px margin = 45px) ──
+  // ── Running Header (40px + 9px margin = 49px) ──
   const pageHeader = el('div', {
-    height: '34px',
-    minHeight: '34px',
-    marginBottom: '11px',
+    height: '40px',
+    minHeight: '40px',
+    marginBottom: '9px',
     borderBottom: '1.5px solid #0F172A',
-    paddingBottom: '6px',
+    paddingBottom: '7px',
     display: 'flex',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
-    gap: '12px',
+    gap: '16px',
     boxSizing: 'border-box',
   });
 
   const hdrLeft = el('div', {
     display: 'flex',
     alignItems: 'baseline',
-    gap: '8px',
     minWidth: '0',
+    flex: '1',
   });
 
   hdrLeft.appendChild(
     el(
       'span',
       {
-        fontSize: '12px',
-        fontWeight: '700',
+        fontSize: '20px',
+        fontWeight: '800',
         color: '#0F172A',
-        letterSpacing: '-0.01em',
+        letterSpacing: '-0.025em',
+        lineHeight: '1.1',
         overflow: 'hidden',
         textOverflow: 'ellipsis',
         whiteSpace: 'nowrap',
-        maxWidth: '340px',
+        maxWidth: '580px',
       },
       projectName
-    )
-  );
-  hdrLeft.appendChild(el('span', { color: '#94A3B8', fontSize: '11px' }, '·'));
-  hdrLeft.appendChild(
-    el(
-      'span',
-      {
-        fontSize: '10.5px',
-        fontWeight: '600',
-        color: '#475569',
-        whiteSpace: 'nowrap',
-      },
-      isEN ? 'Point Monument Report' : 'Nokta Röper Raporu'
     )
   );
 
   const hdrRight = el('div', {
     display: 'flex',
     alignItems: 'baseline',
-    gap: '8px',
-    fontSize: '9.5px',
+    fontSize: '10px',
     color: '#475569',
     whiteSpace: 'nowrap',
     fontVariantNumeric: 'tabular-nums',
     flexShrink: '0',
   });
 
-  hdrRight.appendChild(el('span', { fontWeight: '500' }, generatedAtLabel));
-  hdrRight.appendChild(el('span', { color: '#CBD5E1' }, '·'));
   hdrRight.appendChild(
     el(
       'span',
@@ -864,10 +861,10 @@ const buildPageElement = (
   pageHeader.appendChild(hdrRight);
   page.appendChild(pageHeader);
 
-  // ── Content Area for 1 or 2 Cards (468 + 18 + 468 = 954px) ──
+  // ── Content Area for 1 or 2 Cards (468 + 14 + 468 = 950px) ──
   const cardsContainer = el('div', {
-    height: '954px',
-    minHeight: '954px',
+    height: '950px',
+    minHeight: '950px',
     display: 'flex',
     flexDirection: 'column',
     boxSizing: 'border-box',
@@ -877,8 +874,8 @@ const buildPageElement = (
 
   if (items.length > 1) {
     const divider = el('div', {
-      height: '18px',
-      minHeight: '18px',
+      height: '14px',
+      minHeight: '14px',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
@@ -950,28 +947,24 @@ export const downloadPointReportPDF = async (
   const isEN = lang === 'EN';
   const now = new Date();
   const projectName = locations[0].folderName || (isEN ? 'Project' : 'Proje');
-  const locale = isEN ? 'en-GB' : 'tr-TR';
-  const generatedAtLabel = `${now.toLocaleDateString(locale, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  })} ${now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}`;
 
   if (onProgress) {
     onProgress(isEN ? 'Loading field photos...' : 'Saha fotoğrafları okunuyor...');
   }
 
-  const photosMap: Map<string, PointPhotoRecord> = await getPointPhotosByIds(locations.map((l) => l.id));
+  const orderedLocations = [...locations].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+
+  const photosMap: Map<string, PointPhotoRecord> = await getPointPhotosByIds(orderedLocations.map((l) => l.id));
 
   const preparedPoints: PreparedPointData[] = [];
 
-  for (let i = 0; i < locations.length; i += 1) {
-    const loc = locations[i];
+  for (let i = 0; i < orderedLocations.length; i += 1) {
+    const loc = orderedLocations[i];
     if (onProgress) {
       onProgress(
         isEN
-          ? `Satellite map (${i + 1}/${locations.length})...`
-          : `Uydu görüntüleri (${i + 1}/${locations.length})...`
+          ? `Satellite map (${i + 1}/${orderedLocations.length})...`
+          : `Uydu görüntüleri (${i + 1}/${orderedLocations.length})...`
       );
     }
 
@@ -1013,6 +1006,7 @@ export const downloadPointReportPDF = async (
 
     const horizAcc = loc.accuracy || loc.accuracyLimit || 0;
     const vertAcc = loc.altitudeAccuracy;
+    const reliability = getPointReliability(loc, isEN);
 
     preparedPoints.push({
       index: i + 1,
@@ -1036,6 +1030,8 @@ export const downloadPointReportPDF = async (
       methodText,
       deviceText,
       noteText: loc.description?.trim() ? loc.description.trim() : '—',
+      reliabilityLabel: reliability.label,
+      reliabilityColor: reliability.color,
       snapshot,
       photoDataUrl,
       photoDimsText,
@@ -1087,7 +1083,6 @@ export const downloadPointReportPDF = async (
       const pageEl = buildPageElement(
         pages[pIdx],
         projectName,
-        generatedAtLabel,
         pIdx + 1,
         pages.length,
         lang

@@ -59,6 +59,34 @@ const loadImageFromBlob = (blob: Blob): Promise<HTMLImageElement> => {
   });
 };
 
+const TILE_FETCH_TIMEOUT_MS = 6000;
+
+const fetchTileBlob = async (
+  url: string,
+  opts?: { referrerPolicy?: ReferrerPolicy }
+): Promise<Blob | null> => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), TILE_FETCH_TIMEOUT_MS);
+  try {
+    const resp = await fetch(url, {
+      mode: 'cors',
+      credentials: 'omit',
+      referrerPolicy: opts?.referrerPolicy ?? 'no-referrer',
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.toLowerCase().startsWith('image/')) return null;
+    const blob = await resp.blob();
+    if (blob.size < 100) return null;
+    return blob;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
 const fetchProxiedTile = async (
   z: number,
   tileX: number,
@@ -68,17 +96,53 @@ const fetchProxiedTile = async (
   if (tileY < 0 || tileY >= maxTiles) return null;
   const wrappedX = ((tileX % maxTiles) + maxTiles) % maxTiles;
 
-  try {
-    const resp = await fetch(`/api/satellite-tile?z=${z}&x=${wrappedX}&y=${tileY}`);
-    if (!resp.ok) return null;
-    const sourceHeader = resp.headers.get('X-Tile-Source');
-    const source: 'google' | 'esri' = sourceHeader === 'esri' ? 'esri' : 'google';
-    const blob = await resp.blob();
-    const image = await loadImageFromBlob(blob);
-    return { image, source, tileX, tileY };
-  } catch {
-    return null;
+  // 1. Direct Google Satellite (works in static/installed PWAs with zero backend needed)
+  const googleDirectUrl = `https://mt1.google.com/vt/lyrs=s&x=${wrappedX}&y=${tileY}&z=${z}`;
+  const googleBlob = await fetchTileBlob(googleDirectUrl);
+  if (googleBlob) {
+    try {
+      const image = await loadImageFromBlob(googleBlob);
+      return { image, source: 'google', tileX, tileY };
+    } catch {
+      // Fall through to next source
+    }
   }
+
+  // 2. Server-side proxy fallback (when running with Express backend)
+  const proxyUrl = `/api/satellite-tile?z=${z}&x=${wrappedX}&y=${tileY}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), TILE_FETCH_TIMEOUT_MS);
+  try {
+    const resp = await fetch(proxyUrl, { signal: controller.signal });
+    const contentType = resp.headers.get('content-type') || '';
+    if (resp.ok && contentType.toLowerCase().startsWith('image/')) {
+      const sourceHeader = resp.headers.get('X-Tile-Source');
+      const source: 'google' | 'esri' = sourceHeader === 'esri' ? 'esri' : 'google';
+      const blob = await resp.blob();
+      if (blob.size >= 100) {
+        const image = await loadImageFromBlob(blob);
+        return { image, source, tileX, tileY };
+      }
+    }
+  } catch {
+    // Fall through to direct Esri fallback
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  // 3. Direct Esri World Imagery fallback (CORS-enabled)
+  const esriDirectUrl = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${tileY}/${wrappedX}`;
+  const esriBlob = await fetchTileBlob(esriDirectUrl);
+  if (esriBlob) {
+    try {
+      const image = await loadImageFromBlob(esriBlob);
+      return { image, source: 'esri', tileX, tileY };
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 };
 
 const drawOfflineGridBackground = (ctx: CanvasRenderingContext2D, size: number) => {
