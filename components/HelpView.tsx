@@ -270,7 +270,7 @@ const HelpView: React.FC<Props> = ({ onBack }) => {
                 />
                 <p 
                   className="text-slate-700 text-sm leading-relaxed font-medium text-justify"
-                  dangerouslySetInnerHTML={{ __html: t("• <b>Google Earth (.kml):</b> Noktalarınızı uydu görüntüsü üzerinde görmek için ideal format.") }}
+                  dangerouslySetInnerHTML={{ __html: t("• <b>Metin (.txt):</b> Ham veri formatında (Ad, Y, X, Z) hızlı paylaşım.") }}
                 />
                 <p 
                   className="text-slate-700 text-sm leading-relaxed font-medium text-justify"
@@ -278,11 +278,19 @@ const HelpView: React.FC<Props> = ({ onBack }) => {
                 />
                 <p 
                   className="text-slate-700 text-sm leading-relaxed font-medium text-justify"
-                  dangerouslySetInnerHTML={{ __html: t("• <b>Metin (.txt):</b> Ham veri formatında (Ad, Y, X, Z) hızlı paylaşım.") }}
+                  dangerouslySetInnerHTML={{ __html: t("• <b>Google Earth (.kml / .kmz):</b> Noktalarınızı uydu görüntüsü üzerinde görmek için ideal format. Fotoğraflı projelerde .kmz olarak aktarılır.") }}
                 />
                 <p 
                   className="text-slate-700 text-sm leading-relaxed font-medium text-justify"
                   dangerouslySetInnerHTML={{ __html: t("• <b>Shapefile (.zip / .shp):</b> CBS (GIS) yazılımları (ArcGIS, QGIS vb.) için vektör veri formatı.") }}
+                />
+                <p 
+                  className="text-slate-700 text-sm leading-relaxed font-medium text-justify"
+                  dangerouslySetInnerHTML={{ __html: t("• <b>Nokta Raporu (.pdf):</b> Her nokta için koordinat, yükseklik, hassasiyet, uydu görüntüsü ve saha fotoğrafı içeren PDF raporu.") }}
+                />
+                <p 
+                  className="text-slate-700 text-sm leading-relaxed font-medium text-justify"
+                  dangerouslySetInnerHTML={{ __html: t("• <b>Fotoğraf Aktar (.zip):</b> Projedeki noktalara eklenmiş tüm saha fotoğraflarının ZIP arşivi olarak dışa aktarımı.") }}
                 />
               </div>
             </div>

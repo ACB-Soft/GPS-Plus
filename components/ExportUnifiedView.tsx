@@ -119,6 +119,32 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
 
       <div className="space-y-2">
         <button 
+          onClick={() => downloadTXT(getFiltered(), settings)} 
+          disabled={!hasSelection} 
+          className={`w-full h-[48px] md:h-[56px] px-4 md:px-5 text-white rounded-lg md:rounded-xl font-black text-[13px] md:text-sm uppercase flex items-center gap-3.5 transition-all duration-300 shadow-lg ${
+            hasSelection ? 'bg-sky-600 shadow-sky-200 active:scale-[0.98]' : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
+          }`}
+        >
+          <div className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-white/20 flex items-center justify-center backdrop-blur-md border border-white/30 shrink-0">
+            <i className="fas fa-file-lines text-base md:text-lg"></i>
+          </div>
+          <span className="tracking-tight leading-tight">{t("Metin Belgesi (.TXT)")}</span>
+        </button>
+
+        <button 
+          onClick={() => downloadExcel(getFiltered(), settings)} 
+          disabled={!hasSelection} 
+          className={`w-full h-[48px] md:h-[56px] px-4 md:px-5 text-white rounded-lg md:rounded-xl font-black text-[13px] md:text-sm uppercase flex items-center gap-3.5 transition-all duration-300 shadow-lg ${
+            hasSelection ? 'bg-emerald-600 shadow-emerald-200 active:scale-[0.98]' : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
+          }`}
+        >
+          <div className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-white/20 flex items-center justify-center backdrop-blur-md border border-white/30 shrink-0">
+            <i className="fas fa-file-excel text-base md:text-lg"></i>
+          </div>
+          <span className="tracking-tight leading-tight">{t("Excel Dökümanı (.XLSX)")}</span>
+        </button>
+
+        <button 
           onClick={handleGoogleEarthExport} 
           disabled={!hasSelection || isExportingKmz} 
           className={`w-full h-[48px] md:h-[56px] px-4 md:px-5 text-white rounded-lg md:rounded-xl font-black text-[13px] md:text-sm uppercase flex items-center gap-3.5 transition-all duration-300 shadow-lg ${
@@ -142,32 +168,6 @@ const ExportUnifiedView: React.FC<Props> = ({ locations, settings, onOpenACBLabs
               </span>
             )}
           </div>
-        </button>
-
-        <button 
-          onClick={() => downloadExcel(getFiltered(), settings)} 
-          disabled={!hasSelection} 
-          className={`w-full h-[48px] md:h-[56px] px-4 md:px-5 text-white rounded-lg md:rounded-xl font-black text-[13px] md:text-sm uppercase flex items-center gap-3.5 transition-all duration-300 shadow-lg ${
-            hasSelection ? 'bg-emerald-600 shadow-emerald-200 active:scale-[0.98]' : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
-          }`}
-        >
-          <div className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-white/20 flex items-center justify-center backdrop-blur-md border border-white/30 shrink-0">
-            <i className="fas fa-file-excel text-base md:text-lg"></i>
-          </div>
-          <span className="tracking-tight leading-tight">{t("Excel Dökümanı (.XLSX)")}</span>
-        </button>
-
-        <button 
-          onClick={() => downloadTXT(getFiltered(), settings)} 
-          disabled={!hasSelection} 
-          className={`w-full h-[48px] md:h-[56px] px-4 md:px-5 text-white rounded-lg md:rounded-xl font-black text-[13px] md:text-sm uppercase flex items-center gap-3.5 transition-all duration-300 shadow-lg ${
-            hasSelection ? 'bg-sky-600 shadow-sky-200 active:scale-[0.98]' : 'bg-slate-300 opacity-40 grayscale cursor-not-allowed shadow-none'
-          }`}
-        >
-          <div className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-white/20 flex items-center justify-center backdrop-blur-md border border-white/30 shrink-0">
-            <i className="fas fa-file-lines text-base md:text-lg"></i>
-          </div>
-          <span className="tracking-tight leading-tight">{t("Metin Belgesi (.TXT)")}</span>
         </button>
 
         <button 
