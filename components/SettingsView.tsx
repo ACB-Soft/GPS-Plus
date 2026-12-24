@@ -696,25 +696,25 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
       </Modal>
       <Header title={t("Ayarlar")} onBack={onBack} sticky={true} />
 
-      <div className="flex-1 px-8 overflow-y-auto no-scrollbar py-4">
-        <div className="max-w-sm mx-auto w-full space-y-6">
+      <div className="flex-1 px-5 sm:px-6 overflow-y-auto no-scrollbar py-3">
+        <div className="max-w-sm mx-auto w-full space-y-4">
           {/* Sistem Ayarları */}
-          <section className="space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-200">
+          <section className="space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm shadow-md shadow-blue-200">
                 <i className="fas fa-cog"></i>
               </div>
-              <h3 className="text-lg font-black text-slate-900 uppercase tracking-tight">{t("Sistem")}</h3>
+              <h3 className="text-base font-black text-slate-900 uppercase tracking-tight">{t("Sistem")}</h3>
             </div>
             
-            <div className="soft-card p-5">
+            <div className="soft-card p-3.5">
               <button 
                 onClick={handleUpdateCheck}
                 disabled={isCheckingUpdate}
-                className={`w-full h-12 px-5 bg-slate-100 text-blue-600 rounded-2xl font-bold flex items-center justify-between shadow-sm border border-slate-100 active:scale-[0.98] transition-all ${isCheckingUpdate ? 'opacity-70 cursor-not-allowed' : ''}`}
+                className={`w-full h-10 px-3.5 bg-slate-100 text-blue-600 rounded-xl font-bold flex items-center justify-between shadow-sm border border-slate-100 active:scale-[0.98] transition-all ${isCheckingUpdate ? 'opacity-70 cursor-not-allowed' : ''}`}
               >
-                <div className="flex items-center gap-3">
-                  <i className={`fas ${isCheckingUpdate ? 'fa-spinner fa-spin' : 'fa-sync-alt'}`}></i>
+                <div className="flex items-center gap-2.5">
+                  <i className={`fas ${isCheckingUpdate ? 'fa-spinner fa-spin' : 'fa-sync-alt'} text-sm`}></i>
                   <span className="text-[13px] whitespace-nowrap">
                     {isCheckingUpdate ? t('Denetleniyor...') : t('Güncelleştirme Denetimi')}
                   </span>
@@ -725,22 +725,22 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
           </section>
 
           {/* Ölçüm Ayarları */}
-          <section className="space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-200">
+          <section className="space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm shadow-md shadow-blue-200">
                 <i className="fas fa-satellite-dish"></i>
               </div>
-              <h3 className="text-lg font-black text-slate-900 uppercase tracking-tight">{t("Ölçüm Ayarları")}</h3>
+              <h3 className="text-base font-black text-slate-900 uppercase tracking-tight">{t("Ölçüm Ayarları")}</h3>
             </div>
             
-            <div className="soft-card p-5 space-y-4">
+            <div className="soft-card p-3.5 space-y-2.5">
               {/* Koordinat Sistemi */}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">{t("Koordinat Sistemi")}</label>
                 <select 
                   value={coordinateSystem}
                   onChange={(e) => setCoordinateSystem(e.target.value)}
-                  className="w-full h-12 px-4 bg-slate-100 border border-slate-100 rounded-2xl text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
+                  className="w-full h-10 px-3.5 bg-slate-100 border border-slate-100 rounded-xl text-[13px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
                 >
                   <option value="WGS84">{t("WGS84 (Enlem-Boylam)")}</option>
                   <option value="ITRF96_3">{t("ITRF96 - 3° - TM")}</option>
@@ -751,12 +751,12 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
               </div>
 
               {/* Ölçüm Hassasiyeti */}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">{t("Hassasiyet Limiti")}</label>
                 <select 
                   value={accuracyLimit}
                   onChange={(e) => setAccuracyLimit(e.target.value)}
-                  className="w-full h-12 px-4 bg-slate-100 border border-slate-100 rounded-2xl text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
+                  className="w-full h-10 px-3.5 bg-slate-100 border border-slate-100 rounded-xl text-[13px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
                 >
                   {[3, 4, 5, 10, 15, 20, 25, 50].map(v => (
                     <option key={v} value={v.toString()}>{v} {t("metre")}</option>
@@ -765,12 +765,12 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
               </div>
 
               {/* Ölçüm Süresi */}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">{t("Ölçüm Süresi")}</label>
                 <select 
                   value={measurementDuration}
                   onChange={(e) => setMeasurementDuration(e.target.value)}
-                  className="w-full h-12 px-4 bg-slate-100 border border-slate-100 rounded-2xl text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
+                  className="w-full h-10 px-3.5 bg-slate-100 border border-slate-100 rounded-xl text-[13px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
                 >
                   {[5, 10, 15, 30, 60, 61].map(v => {
                     let label = `${v} ${t("saniye")}`;
@@ -787,12 +787,12 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
 
               {/* Hesaplama Yöntemi */}
               {isDeveloperMode && (
-                <div className="space-y-1">
+                <div className="space-y-0.5">
                   <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">{t("Hesaplama Yöntemi")}</label>
                   <select 
                     value={calculationMethod}
                     onChange={(e) => setCalculationMethod(e.target.value as CalculationMethod)}
-                    className="w-full h-12 px-4 bg-slate-100 border border-slate-100 rounded-2xl text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
+                    className="w-full h-10 px-3.5 bg-slate-100 border border-slate-100 rounded-xl text-[13px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
                   >
                     <option value="ARITHMETIC_MEAN">{t("0. Aritmetik Ortalama")}</option>
                     <option value="WEIGHTED_LSE">{t("1. Ağırlıklı En Küçük Kareler")}</option>
@@ -806,56 +806,58 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
               )}
 
               {/* Sadece GNSS Modu */}
-              <div className="flex items-center justify-between h-12 px-4 bg-slate-100 rounded-2xl border border-slate-100 shadow-sm">
-                <div className="flex flex-col">
-                  <span className="text-sm font-bold text-slate-900 leading-none">{t("Sadece GNSS Modu")}</span>
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter">{t("Wi-Fi / Şebeke Verilerini Filtrele")}</span>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between h-10 px-3.5 bg-slate-100 rounded-xl border border-slate-100 shadow-sm">
+                  <div className="flex flex-col">
+                    <span className="text-[13px] font-bold text-slate-900 leading-tight">{t("Sadece GNSS Modu")}</span>
+                    <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter leading-tight">{t("Wi-Fi / Şebeke Verilerini Filtrele")}</span>
+                  </div>
+                  <button 
+                    onClick={() => setGnssOnlyMode(!gnssOnlyMode)}
+                    className={`w-11 h-6 rounded-full transition-all relative shrink-0 ${gnssOnlyMode ? 'bg-blue-600' : 'bg-slate-300'}`}
+                  >
+                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${gnssOnlyMode ? 'right-1' : 'left-1'}`}></div>
+                  </button>
                 </div>
-                <button 
-                  onClick={() => setGnssOnlyMode(!gnssOnlyMode)}
-                  className={`w-12 h-6 rounded-full transition-all relative ${gnssOnlyMode ? 'bg-blue-600' : 'bg-slate-300'}`}
-                >
-                  <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${gnssOnlyMode ? 'right-1' : 'left-1'}`}></div>
-                </button>
+                <p className="text-[9px] text-slate-500 font-medium ml-1 leading-tight">
+                  {t("Aktif edildiğinde, sadece yükseklik verisi içeren uydu tabanlı konumlar ölçüme dahil edilir. Açık alanlarda hassasiyeti artırır.")}
+                </p>
               </div>
-              <p className="text-[9px] text-slate-500 font-medium ml-1 leading-tight">
-                {t("Aktif edildiğinde, sadece yükseklik verisi içeren uydu tabanlı konumlar ölçüme dahil edilir. Açık alanlarda hassasiyeti artırır.")}
-              </p>
             </div>
           </section>
 
           {/* Birim ve Duyarlılık Ayarları */}
-          <section className="space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-200">
+          <section className="space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm shadow-md shadow-blue-200">
                 <i className="fas fa-ruler-combined"></i>
               </div>
-              <h3 className="text-lg font-black text-slate-900 uppercase tracking-tight">{t("Birim ve Duyarlılık")}</h3>
+              <h3 className="text-base font-black text-slate-900 uppercase tracking-tight">{t("Birim ve Duyarlılık")}</h3>
             </div>
             
-            <div className="soft-card p-5 space-y-4">
+            <div className="soft-card p-3.5 space-y-2.5">
               {/* Konum Duyarlılığı */}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">{t("Konum (Virgülden sonraki duyarlılık)")}</label>
                 <select 
                   value={locationPrecision}
                   onChange={(e) => setLocationPrecision(e.target.value)}
-                  className="w-full h-12 px-4 bg-slate-100 border border-slate-100 rounded-2xl text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
+                  className="w-full h-10 px-3.5 bg-slate-100 border border-slate-100 rounded-xl text-[13px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
                 >
                   {[0, 1, 2].map((v) => (
                     <option key={v} value={v.toString()}>{v} {t("Hane")}</option>
                   ))}
                 </select>
-                <p className="text-[9px] text-slate-500 font-medium ml-1">{t("WGS84 harici koordinat sistemlerinde geçerlidir.")}</p>
+                <p className="text-[9px] text-slate-500 font-medium ml-1 leading-tight">{t("WGS84 harici koordinat sistemlerinde geçerlidir.")}</p>
               </div>
 
               {/* Yükseklik Duyarlılığı */}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">{t("Yükseklik (Virgülden sonraki duyarlılık)")}</label>
                 <select 
                   value={heightPrecision}
                   onChange={(e) => setHeightPrecision(e.target.value)}
-                  className="w-full h-12 px-4 bg-slate-100 border border-slate-100 rounded-2xl text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
+                  className="w-full h-10 px-3.5 bg-slate-100 border border-slate-100 rounded-xl text-[13px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
                 >
                   {[0, 1, 2].map((v) => (
                     <option key={v} value={v.toString()}>{v} {t("Hane")}</option>
@@ -864,12 +866,12 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
               </div>
 
               {/* Yükseklik Tipi */}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">{t("Yükseklik Tipi")}</label>
                 <select 
                   value={heightType}
                   onChange={(e) => setHeightType(e.target.value)}
-                  className="w-full h-12 px-4 bg-slate-100 border border-slate-100 rounded-2xl text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
+                  className="w-full h-10 px-3.5 bg-slate-100 border border-slate-100 rounded-xl text-[13px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
                 >
                   <option value="orthometric">{t("Ortometrik Yükseklik")}</option>
                   <option value="ellipsoidal">{t("Elipsoidal Yükseklik")}</option>
@@ -879,22 +881,22 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
           </section>
 
           {/* Görünüm ve Bildirim Ayarları */}
-          <section className="space-y-3 pb-6">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-200">
+          <section className="space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm shadow-md shadow-blue-200">
                 <i className="fas fa-bell"></i>
               </div>
-              <h3 className="text-lg font-black text-slate-900 uppercase tracking-tight">{t("Görünüm & Bildirim")}</h3>
+              <h3 className="text-base font-black text-slate-900 uppercase tracking-tight">{t("Görünüm & Bildirim")}</h3>
             </div>
             
-            <div className="soft-card p-5 space-y-4">
+            <div className="soft-card p-3.5 space-y-2">
               {/* Harita Sağlayıcısı */}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">{t("Harita Sağlayıcısı")}</label>
                 <select 
                   value={mapProvider}
                   onChange={(e) => setMapProvider(e.target.value)}
-                  className="w-full h-12 px-4 bg-slate-100 border border-slate-100 rounded-2xl text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
+                  className="w-full h-10 px-3.5 bg-slate-100 border border-slate-100 rounded-xl text-[13px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none shadow-sm"
                 >
                   <option value="Google Hybrid">{t("1-Google Hibrit")}</option>
                   <option value="Google Satellite">{t("2-Google Satellite")}</option>
@@ -905,73 +907,73 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
               </div>
 
               {/* Sesli Geri Bildirim */}
-              <div className="flex items-center justify-between h-12 px-4 bg-slate-100 rounded-2xl border border-slate-100 shadow-sm">
+              <div className="flex items-center justify-between h-10 px-3.5 bg-slate-100 rounded-xl border border-slate-100 shadow-sm">
                 <div className="flex flex-col">
-                  <span className="text-sm font-bold text-slate-900 leading-none">{t("Sesli Bildirim")}</span>
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter">{t("Ölçüm Sırasında")}</span>
+                  <span className="text-[13px] font-bold text-slate-900 leading-tight">{t("Sesli Bildirim")}</span>
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter leading-tight">{t("Ölçüm Sırasında")}</span>
                 </div>
                 <button 
                   onClick={() => setAudioEnabled(!audioEnabled)}
-                  className={`w-12 h-6 rounded-full transition-all relative ${audioEnabled ? 'bg-blue-600' : 'bg-slate-300'}`}
+                  className={`w-11 h-6 rounded-full transition-all relative shrink-0 ${audioEnabled ? 'bg-blue-600' : 'bg-slate-300'}`}
                 >
                   <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${audioEnabled ? 'right-1' : 'left-1'}`}></div>
                 </button>
               </div>
 
               {/* Titreşimli Geri Bildirim */}
-              <div className="flex items-center justify-between h-12 px-4 bg-slate-100 rounded-2xl border border-slate-100 shadow-sm">
+              <div className="flex items-center justify-between h-10 px-3.5 bg-slate-100 rounded-xl border border-slate-100 shadow-sm">
                 <div className="flex flex-col">
-                  <span className="text-sm font-bold text-slate-900 leading-none">{t("Titreşimli Bildirim")}</span>
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter">{t("Ölçüm Sırasında")}</span>
+                  <span className="text-[13px] font-bold text-slate-900 leading-tight">{t("Titreşimli Bildirim")}</span>
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter leading-tight">{t("Ölçüm Sırasında")}</span>
                 </div>
                 <button 
                   onClick={() => setVibrationEnabled(!vibrationEnabled)}
-                  className={`w-12 h-6 rounded-full transition-all relative ${vibrationEnabled ? 'bg-blue-600' : 'bg-slate-300'}`}
+                  className={`w-11 h-6 rounded-full transition-all relative shrink-0 ${vibrationEnabled ? 'bg-blue-600' : 'bg-slate-300'}`}
                 >
                   <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${vibrationEnabled ? 'right-1' : 'left-1'}`}></div>
                 </button>
               </div>
 
               {/* Ekran Her Zaman Açık */}
-              <div className="flex items-center justify-between h-12 px-4 bg-slate-100 rounded-2xl border border-slate-100 shadow-sm">
+              <div className="flex items-center justify-between h-10 px-3.5 bg-slate-100 rounded-xl border border-slate-100 shadow-sm">
                 <div className="flex flex-col">
-                  <span className="text-sm font-bold text-slate-900 leading-none">{t("Ekran Her Zaman Açık")}</span>
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter">{t("Ölçüm ve Aplikasyon Sırasında")}</span>
+                  <span className="text-[13px] font-bold text-slate-900 leading-tight">{t("Ekran Her Zaman Açık")}</span>
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter leading-tight">{t("Ölçüm ve Aplikasyon Sırasında")}</span>
                 </div>
                 <button 
                   onClick={() => setScreenAlwaysOn(!screenAlwaysOn)}
-                  className={`w-12 h-6 rounded-full transition-all relative ${screenAlwaysOn ? 'bg-blue-600' : 'bg-slate-300'}`}
+                  className={`w-11 h-6 rounded-full transition-all relative shrink-0 ${screenAlwaysOn ? 'bg-blue-600' : 'bg-slate-300'}`}
                 >
                   <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${screenAlwaysOn ? 'right-1' : 'left-1'}`}></div>
                 </button>
               </div>
 
               {/* Onboarding Ekranı */}
-              <div className="flex items-center justify-between h-12 px-4 bg-slate-100 rounded-2xl border border-slate-100 shadow-sm">
+              <div className="flex items-center justify-between h-10 px-3.5 bg-slate-100 rounded-xl border border-slate-100 shadow-sm">
                 <div className="flex flex-col">
-                  <span className="text-sm font-bold text-slate-900 leading-none">{t("Onboarding Ekranı")}</span>
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter">{t("Her açılışta göster")}</span>
+                  <span className="text-[13px] font-bold text-slate-900 leading-tight">{t("Onboarding Ekranı")}</span>
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter leading-tight">{t("Her açılışta göster")}</span>
                 </div>
                 <button 
                   onClick={() => setShowOnboarding(!showOnboarding)}
-                  className={`w-12 h-6 rounded-full transition-all relative ${showOnboarding ? 'bg-blue-600' : 'bg-slate-300'}`}
+                  className={`w-11 h-6 rounded-full transition-all relative shrink-0 ${showOnboarding ? 'bg-blue-600' : 'bg-slate-300'}`}
                 >
                   <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${showOnboarding ? 'right-1' : 'left-1'}`}></div>
                 </button>
               </div>
 
               {/* Geliştirici Modu */}
-              <div className="flex items-center justify-between h-12 px-4 bg-slate-100 rounded-2xl border border-slate-100 shadow-sm">
+              <div className="flex items-center justify-between h-10 px-3.5 bg-slate-100 rounded-xl border border-slate-100 shadow-sm">
                 <div className="flex flex-col">
-                  <span className="text-sm font-bold text-slate-900 leading-none">{t("Geliştirici Modu")}</span>
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter">
+                  <span className="text-[13px] font-bold text-slate-900 leading-tight">{t("Geliştirici Modu")}</span>
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-tighter leading-tight">
                     {isDeveloperMode ? t("Aktif (Gelişmiş Özellikler)") : t("Şifre ile etkinleştir")}
                   </span>
                 </div>
                 <button 
                   type="button"
                   onClick={handleDeveloperModeToggle}
-                  className={`w-12 h-6 rounded-full transition-all relative ${isDeveloperMode ? 'bg-blue-600' : 'bg-slate-300'}`}
+                  className={`w-11 h-6 rounded-full transition-all relative shrink-0 ${isDeveloperMode ? 'bg-blue-600' : 'bg-slate-300'}`}
                 >
                   <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${isDeveloperMode ? 'right-1' : 'left-1'}`}></div>
                 </button>
@@ -980,36 +982,36 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
           </section>
 
           {/* Veri Tabanı Yedekleme */}
-          <section className="space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-200">
+          <section className="space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white text-sm shadow-md shadow-blue-200">
                 <i className="fas fa-database"></i>
               </div>
-              <h3 className="text-lg font-black text-slate-900 uppercase tracking-tight">{t("Veri Tabanı Yedekleme")}</h3>
+              <h3 className="text-base font-black text-slate-900 uppercase tracking-tight">{t("Veri Tabanı Yedekleme")}</h3>
             </div>
             
-            <div className="soft-card p-5 space-y-4">
+            <div className="soft-card p-3.5 space-y-2.5">
               <p className="text-[11px] font-bold text-slate-500 leading-snug">
                 {t("Verilerinizi yedekleyebilir veya yedekten geri yükleyebilirsiniz.")}
               </p>
               
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={handleCreateBackup}
-                  className="h-12 px-2 sm:px-4 bg-sky-50 hover:bg-sky-100 text-sky-600 rounded-2xl font-bold flex items-center justify-center gap-1.5 shadow-sm border border-sky-100 active:scale-[0.98] transition-all whitespace-nowrap"
+                  className="h-10 px-2 sm:px-3.5 bg-sky-50 hover:bg-sky-100 text-sky-600 rounded-xl font-bold flex items-center justify-center gap-1.5 shadow-sm border border-sky-100 active:scale-[0.98] transition-all whitespace-nowrap"
                 >
-                  <i className="fas fa-download text-sm shrink-0"></i>
-                  <span className="text-[12px] sm:text-[13px]">{t("Yedek Al")}</span>
+                  <i className="fas fa-download text-xs shrink-0"></i>
+                  <span className="text-[12px]">{t("Yedek Al")}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="h-12 px-2 sm:px-4 bg-emerald-50 hover:bg-emerald-100 text-emerald-600 rounded-2xl font-bold flex items-center justify-center gap-1.5 shadow-sm border border-emerald-100 active:scale-[0.98] transition-all whitespace-nowrap"
+                  className="h-10 px-2 sm:px-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-600 rounded-xl font-bold flex items-center justify-center gap-1.5 shadow-sm border border-emerald-100 active:scale-[0.98] transition-all whitespace-nowrap"
                 >
-                  <i className="fas fa-upload text-sm shrink-0"></i>
-                  <span className="text-[12px] sm:text-[13px]">{t("Yedek Yükle")}</span>
+                  <i className="fas fa-upload text-xs shrink-0"></i>
+                  <span className="text-[12px]">{t("Yedek Yükle")}</span>
                 </button>
               </div>
               
@@ -1024,13 +1026,13 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
           </section>
 
           {/* Fabrika Ayarlarına Dön */}
-          <section className="mt-8 mb-4">
+          <section className="pt-1 pb-2">
             <button
               onClick={handleResetSettings}
-              className="w-full flex items-center justify-center gap-3 py-4 bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-600 rounded-3xl transition-colors border border-slate-200 border-dashed"
+              className="w-full h-10 flex items-center justify-center gap-2.5 bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-600 rounded-xl transition-colors border border-slate-200 border-dashed"
             >
-              <i className="fas fa-rotate-left"></i>
-              <span className="font-black text-sm uppercase tracking-widest">{t("Ayarları Sıfırla")}</span>
+              <i className="fas fa-rotate-left text-xs"></i>
+              <span className="font-black text-xs uppercase tracking-widest">{t("Ayarları Sıfırla")}</span>
             </button>
           </section>
         </div>
