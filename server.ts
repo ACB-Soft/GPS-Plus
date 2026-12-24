@@ -70,7 +70,7 @@ async function startServer() {
       return;
     }
 
-    const cacheKey = `${z}/${x}/${y}`;
+    const cacheKey = `hybrid/${z}/${x}/${y}`;
     const cached = tileCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       res.setHeader('Content-Type', cached.contentType);
@@ -80,7 +80,7 @@ async function startServer() {
       return;
     }
 
-    const googleUrl = `https://mt1.google.com/vt/lyrs=s&x=${x}&y=${y}&z=${z}`;
+    const googleUrl = `https://mt1.google.com/vt/lyrs=y&x=${x}&y=${y}&z=${z}`;
     const googleTile = await fetchTileWithTimeout(googleUrl, {
       'User-Agent': 'Mozilla/5.0 (compatible; MapTileProxy/1.0)',
       'Accept': 'image/webp,image/jpeg,image/png,image/*,*/*;q=0.8',

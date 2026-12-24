@@ -101,8 +101,8 @@ const fetchProxiedTile = async (
   if (tileY < 0 || tileY >= maxTiles) return null;
   const wrappedX = ((tileX % maxTiles) + maxTiles) % maxTiles;
 
-  // 1. Direct Google Satellite (works in static/installed PWAs with zero backend needed)
-  const googleDirectUrl = `https://mt1.google.com/vt/lyrs=s&x=${wrappedX}&y=${tileY}&z=${z}`;
+  // 1. Direct Google Hybrid (works in static/installed PWAs with zero backend needed)
+  const googleDirectUrl = `https://mt1.google.com/vt/lyrs=y&x=${wrappedX}&y=${tileY}&z=${z}`;
   const googleBlob = await fetchTileBlob(googleDirectUrl);
   if (googleBlob) {
     try {
