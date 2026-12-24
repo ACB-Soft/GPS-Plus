@@ -696,7 +696,7 @@ const SettingsView: React.FC<Props> = ({ onBack, onRestoreLocations }) => {
       </Modal>
       <Header title={t("Ayarlar")} onBack={onBack} sticky={true} />
 
-      <div className="flex-1 px-5 sm:px-6 overflow-y-auto no-scrollbar py-3">
+      <div className="flex-1 px-8 overflow-y-auto no-scrollbar py-3">
         <div className="max-w-sm mx-auto w-full space-y-4">
           {/* Sistem Ayarları */}
           <section className="space-y-2">
