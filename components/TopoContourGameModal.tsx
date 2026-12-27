@@ -155,10 +155,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [crashReason, setCrashReason] = useState<CrashReason>('obstacle');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const distanceTextRef = useRef<HTMLElement | null>(null);
   const logicalWRef = useRef<number>(DEFAULT_LOGICAL_W);
 
   const gameStateRef = useRef<GameState>('TITLE_MENU');
   const highScoreRef = useRef<number>(highScore);
+  const needsStaticRenderRef = useRef<boolean>(true);
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const simRef = useRef({
     poleY: BASE_GROUND_Y,
@@ -571,10 +575,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     spawnNextFeature(tail.x + tail.width);
 
     setDistance(0);
+    if (distanceTextRef.current) {
+      distanceTextRef.current.textContent = '0 m';
+    }
     setSpareLives(0);
     setPhaseNotice(null);
     setIsNewRecord(false);
     setCrashReason('obstacle');
+    needsStaticRenderRef.current = true;
     gameStateRef.current = 'PLAYING';
     setGameState('PLAYING');
   }, [spawnNextFeature]);
@@ -616,8 +624,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       return;
     }
     gameStateRef.current = 'TITLE_MENU';
+    needsStaticRenderRef.current = true;
     setGameState('TITLE_MENU');
     setDistance(0);
+    if (distanceTextRef.current) {
+      distanceTextRef.current.textContent = '0 m';
+    }
     setSpareLives(0);
     setPhaseNotice(null);
     setIsNewRecord(false);
@@ -677,6 +689,75 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
     let rafId = 0;
     let lastTime = performance.now();
+
+    const canvasEl = canvasRef.current;
+    const cachedCtx = canvasEl
+      ? canvasEl.getContext('2d', { alpha: false }) || canvasEl.getContext('2d')
+      : null;
+
+    let cachedClientW = DEFAULT_LOGICAL_W;
+    let cachedClientH = LOGICAL_H;
+    let cachedLogicalW = DEFAULT_LOGICAL_W;
+    let cachedScaleFactor = 1;
+
+    const syncCanvasMetrics = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const clientW = canvas.clientWidth || DEFAULT_LOGICAL_W;
+      const clientH = canvas.clientHeight || LOGICAL_H;
+      const logicalW = Math.max(280, Math.round(LOGICAL_H * (clientW / clientH)));
+      cachedClientW = clientW;
+      cachedClientH = clientH;
+      cachedLogicalW = logicalW;
+      logicalWRef.current = logicalW;
+      cachedScaleFactor = (clientH / LOGICAL_H) * dpr;
+
+      const targetW = Math.round(clientW * dpr);
+      const targetH = Math.round(clientH * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      needsStaticRenderRef.current = true;
+    };
+
+    syncCanvasMetrics();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (canvasEl && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        syncCanvasMetrics();
+      });
+      resizeObserver.observe(canvasEl);
+    }
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        lastTime = performance.now();
+        needsStaticRenderRef.current = true;
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('resize', syncCanvasMetrics);
+
+    // Pre-cached resources to eliminate per-frame allocations & text shaping stalls
+    let cachedSoilGrad: CanvasGradient | null = null;
+    if (cachedCtx) {
+      cachedSoilGrad = cachedCtx.createLinearGradient(0, BASE_GROUND_Y - 25, 0, LOGICAL_H);
+      cachedSoilGrad.addColorStop(0, '#E2E8F0');
+      cachedSoilGrad.addColorStop(0.45, '#CBD5E1');
+      cachedSoilGrad.addColorStop(1, '#94A3B8');
+    }
+
+    const nameMetricsCache = new Map<string, { text: string; width: number }>();
+    let cachedPenW: number | null = null;
+    const creekGradCache = new WeakMap<TerrainFeature, { depth: number; wallGrad: CanvasGradient; waterGrad: CanvasGradient }>();
+    const mudGradCache = new WeakMap<TerrainFeature, { span: number; grad: CanvasGradient }>();
+    const manholeGradCache = new WeakMap<TerrainFeature, { span: number; concreteGrad: CanvasGradient; shaftGrad: CanvasGradient }>();
+    const trenchGradCache = new WeakMap<TerrainFeature, { span: number; grad: CanvasGradient }>();
+    const cutRanges: Array<[number, number]> = [];
+    const strataDepths = [34, 68];
 
     const getSupportInfoAtX = (
       screenX: number,
@@ -921,6 +1002,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.restore();
     };
 
+    const NAME_FONT = '600 10px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    const PEN_FONT = '700 10px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+
     const drawFeatureLabel = (
       ctx: CanvasRenderingContext2D,
       cx: number,
@@ -932,19 +1016,34 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       if (hideNames && !isPenalty) return;
 
       const showName = !hideNames;
-      const name = showName ? t(rawName) : '';
-      const pxScale = ctx.getTransform().a || 1;
+      let name = '';
+      let nameW = 0;
+      if (showName) {
+        let cached = nameMetricsCache.get(rawName);
+        if (!cached) {
+          const translated = tRef.current(rawName);
+          ctx.font = NAME_FONT;
+          cached = { text: translated, width: ctx.measureText(translated).width };
+          nameMetricsCache.set(rawName, cached);
+        }
+        name = cached.text;
+        nameW = cached.width;
+      }
+
+      const penText = '-25';
+      let penW = 0;
+      if (isPenalty) {
+        if (cachedPenW === null) {
+          ctx.font = PEN_FONT;
+          cachedPenW = ctx.measureText(penText).width;
+        }
+        penW = cachedPenW;
+      }
+
+      const pxScale = cachedScaleFactor || 1;
       const snap = (v: number) => Math.round(v * pxScale) / pxScale;
 
       ctx.save();
-      const nameFont = '600 10px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      const penFont = '700 10px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-
-      ctx.font = nameFont;
-      const nameW = showName ? ctx.measureText(name).width : 0;
-      const penText = '-25';
-      ctx.font = penFont;
-      const penW = isPenalty ? ctx.measureText(penText).width : 0;
 
       const cardW = Math.ceil(Math.max(nameW, penW) + 12);
       const cardH = showName && isPenalty ? 25 : 15;
@@ -967,13 +1066,13 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.textBaseline = 'middle';
 
       if (showName) {
-        ctx.font = nameFont;
+        ctx.font = NAME_FONT;
         ctx.fillStyle = '#1E293B';
         ctx.fillText(name, centerX, snap(cardTopY + 7.8));
       }
 
       if (isPenalty) {
-        ctx.font = penFont;
+        ctx.font = PEN_FONT;
         ctx.fillStyle = '#DC2626';
         ctx.fillText(penText, centerX, snap(cardTopY + (showName ? 18.8 : 7.8)));
       }
@@ -988,41 +1087,51 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const bedY = Math.min(LOGICAL_H - 31, midGroundY + obs.height);
       const actualDepth = Math.max(22, bedY - midGroundY);
       const isDeepCreek = obs.impactType === 'life';
-      const waterY = midGroundY + (isDeepCreek ? 12 : 10);
+      const waterRelY = isDeepCreek ? 12 : 10;
+      const waterY = midGroundY + waterRelY;
+
+      let grads = creekGradCache.get(obs);
+      if (!grads || Math.abs(grads.depth - actualDepth) > 0.5) {
+        const wallGrad = ctx.createLinearGradient(0, 0, 0, actualDepth);
+        wallGrad.addColorStop(0, '#CBD5E1');
+        wallGrad.addColorStop(0.45, '#94A3B8');
+        wallGrad.addColorStop(1, '#475569');
+
+        const waterGrad = ctx.createLinearGradient(0, waterRelY, 0, actualDepth);
+        waterGrad.addColorStop(0, '#0EA5E9');
+        waterGrad.addColorStop(0.38, '#0284C7');
+        waterGrad.addColorStop(0.78, '#0369A1');
+        waterGrad.addColorStop(1, isDeepCreek ? '#082F49' : '#0C4A6E');
+
+        grads = { depth: actualDepth, wallGrad, waterGrad };
+        creekGradCache.set(obs, grads);
+      }
 
       // Earthen cutaway channel walls with depth shadow
-      const wallGrad = ctx.createLinearGradient(0, midGroundY, 0, bedY);
-      wallGrad.addColorStop(0, '#CBD5E1');
-      wallGrad.addColorStop(0.45, '#94A3B8');
-      wallGrad.addColorStop(1, '#475569');
-      ctx.fillStyle = wallGrad;
+      ctx.save();
+      ctx.translate(0, midGroundY);
+      const relLeft = yLeft - midGroundY;
+      const relRight = yRight - midGroundY;
+      const relBed = bedY - midGroundY;
+
+      ctx.fillStyle = grads.wallGrad;
       ctx.beginPath();
-      ctx.moveTo(obs.x, yLeft);
-      ctx.bezierCurveTo(obs.x + obs.width * 0.1, bedY, obs.x + obs.width * 0.9, bedY, obs.x + obs.width, yRight);
+      ctx.moveTo(obs.x, relLeft);
+      ctx.bezierCurveTo(obs.x + obs.width * 0.1, relBed, obs.x + obs.width * 0.9, relBed, obs.x + obs.width, relRight);
       ctx.closePath();
       ctx.fill();
 
       // Deep layered water column inside gully
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(obs.x, yLeft);
-      ctx.bezierCurveTo(obs.x + obs.width * 0.1, bedY, obs.x + obs.width * 0.9, bedY, obs.x + obs.width, yRight);
-      ctx.closePath();
       ctx.clip();
 
-      const waterGrad = ctx.createLinearGradient(0, waterY, 0, bedY);
-      waterGrad.addColorStop(0, '#0EA5E9');
-      waterGrad.addColorStop(0.38, '#0284C7');
-      waterGrad.addColorStop(0.78, '#0369A1');
-      waterGrad.addColorStop(1, isDeepCreek ? '#082F49' : '#0C4A6E');
-      ctx.fillStyle = waterGrad;
-      ctx.fillRect(obs.x, waterY, obs.width, actualDepth + 12);
+      ctx.fillStyle = grads.waterGrad;
+      ctx.fillRect(obs.x, waterRelY, obs.width, actualDepth + 12);
 
       // Bright surface crest & meniscus
       ctx.fillStyle = '#38BDF8';
-      ctx.fillRect(obs.x, waterY, obs.width, 3.5);
+      ctx.fillRect(obs.x, waterRelY, obs.width, 3.5);
       ctx.fillStyle = '#E0F2FE';
-      ctx.fillRect(obs.x + 3, waterY, obs.width - 6, 1.2);
+      ctx.fillRect(obs.x + 3, waterRelY, obs.width - 6, 1.2);
 
       // Multi-depth flow streaks to emphasize vertical water depth
       ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
@@ -1030,8 +1139,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const rippleOffset = (scrollPhase * 16) % 22;
       for (let rx = obs.x - rippleOffset; rx < obs.x + obs.width; rx += 22) {
         ctx.beginPath();
-        ctx.moveTo(rx + 4, waterY + 8);
-        ctx.lineTo(rx + 14, waterY + 8);
+        ctx.moveTo(rx + 4, waterRelY + 8);
+        ctx.lineTo(rx + 14, waterRelY + 8);
         ctx.stroke();
       }
       if (isDeepCreek) {
@@ -1039,8 +1148,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         ctx.lineWidth = 1;
         for (let rx = obs.x - rippleOffset * 0.6; rx < obs.x + obs.width; rx += 26) {
           ctx.beginPath();
-          ctx.moveTo(rx + 6, waterY + actualDepth * 0.45);
-          ctx.lineTo(rx + 17, waterY + actualDepth * 0.45);
+          ctx.moveTo(rx + 6, waterRelY + actualDepth * 0.45);
+          ctx.lineTo(rx + 17, waterRelY + actualDepth * 0.45);
           ctx.stroke();
         }
       }
@@ -1049,7 +1158,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillStyle = '#0F172A';
       for (let sx = obs.x + 12; sx < obs.x + obs.width - 10; sx += 14) {
         ctx.beginPath();
-        ctx.ellipse(sx, bedY - 2, 4, 2, 0, 0, Math.PI * 2);
+        ctx.ellipse(sx, relBed - 2, 4, 2, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -1063,6 +1172,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.stroke();
 
       drawFeatureLabel(ctx, obs.x + obs.width / 2, bedY + 12, obs.label, obs.impactType === 'penalty');
+      void waterY;
     };
 
     const drawMudPit = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number, animTime: number) => {
@@ -1070,6 +1180,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const yRight = getTerrainBaseY(distancePx + obs.x + obs.width);
       const midY = (yLeft + yRight) / 2;
       const bedY = Math.min(LOGICAL_H - 31, midY + obs.height);
+      const span = Math.max(8, bedY - midY);
+
+      let mudCached = mudGradCache.get(obs);
+      if (!mudCached || Math.abs(mudCached.span - span) > 0.5) {
+        const mudGrad = ctx.createLinearGradient(0, 5, 0, span);
+        mudGrad.addColorStop(0, '#92400E');
+        mudGrad.addColorStop(0.55, '#78350F');
+        mudGrad.addColorStop(1, '#451A03');
+        mudCached = { span, grad: mudGrad };
+        mudGradCache.set(obs, mudCached);
+      }
 
       ctx.fillStyle = '#A8A29E';
       ctx.beginPath();
@@ -1079,27 +1200,20 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fill();
 
       ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(obs.x, yLeft);
-      ctx.quadraticCurveTo(obs.x + obs.width * 0.5, bedY + 4, obs.x + obs.width, yRight);
-      ctx.closePath();
       ctx.clip();
+      ctx.translate(0, midY);
 
-      const mudGrad = ctx.createLinearGradient(0, midY + 5, 0, bedY);
-      mudGrad.addColorStop(0, '#92400E');
-      mudGrad.addColorStop(0.55, '#78350F');
-      mudGrad.addColorStop(1, '#451A03');
-      ctx.fillStyle = mudGrad;
-      ctx.fillRect(obs.x, midY + 5, obs.width, obs.height + 16);
+      ctx.fillStyle = mudCached.grad;
+      ctx.fillRect(obs.x, 5, obs.width, obs.height + 16);
 
       ctx.fillStyle = '#B45309';
-      ctx.fillRect(obs.x, midY + 5, obs.width, 3);
+      ctx.fillRect(obs.x, 5, obs.width, 3);
 
       ctx.fillStyle = '#D97706';
       const bShift = Math.sin(animTime * 4) * 1.5;
       ctx.beginPath();
-      ctx.arc(obs.x + obs.width * 0.35, midY + 11 + bShift * 0.4, 2, 0, Math.PI * 2);
-      ctx.arc(obs.x + obs.width * 0.68, midY + 12 - bShift * 0.4, 1.7, 0, Math.PI * 2);
+      ctx.arc(obs.x + obs.width * 0.35, 11 + bShift * 0.4, 2, 0, Math.PI * 2);
+      ctx.arc(obs.x + obs.width * 0.68, 12 - bShift * 0.4, 1.7, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
@@ -1118,28 +1232,43 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const yRight = getTerrainBaseY(distancePx + obs.x + obs.width);
       const midY = (yLeft + yRight) / 2;
       const bedY = Math.min(LOGICAL_H - 26, midY + obs.height);
+      const span = Math.max(12, bedY - midY);
+
+      let mhCached = manholeGradCache.get(obs);
+      if (!mhCached || Math.abs(mhCached.span - span) > 0.5) {
+        const concreteGrad = ctx.createLinearGradient(0, 0, 0, span);
+        concreteGrad.addColorStop(0, '#64748B');
+        concreteGrad.addColorStop(0.5, '#475569');
+        concreteGrad.addColorStop(1, '#1E293B');
+
+        const shaftGrad = ctx.createLinearGradient(0, 2, 0, span);
+        shaftGrad.addColorStop(0, '#1E293B');
+        shaftGrad.addColorStop(0.35, '#0F172A');
+        shaftGrad.addColorStop(1, '#020617');
+
+        mhCached = { span, concreteGrad, shaftGrad };
+        manholeGradCache.set(obs, mhCached);
+      }
+
+      ctx.save();
+      ctx.translate(0, midY);
+      const relLeft = yLeft - midY;
+      const relRight = yRight - midY;
 
       // Concrete manhole shaft walls with vertical depth darkening
-      const concreteGrad = ctx.createLinearGradient(0, midY, 0, bedY);
-      concreteGrad.addColorStop(0, '#64748B');
-      concreteGrad.addColorStop(0.5, '#475569');
-      concreteGrad.addColorStop(1, '#1E293B');
-      ctx.fillStyle = concreteGrad;
+      ctx.fillStyle = mhCached.concreteGrad;
       ctx.beginPath();
-      ctx.moveTo(obs.x, yLeft);
-      ctx.lineTo(obs.x + 4, bedY);
-      ctx.lineTo(obs.x + obs.width - 4, bedY);
-      ctx.lineTo(obs.x + obs.width, yRight);
+      ctx.moveTo(obs.x, relLeft);
+      ctx.lineTo(obs.x + 4, span);
+      ctx.lineTo(obs.x + obs.width - 4, span);
+      ctx.lineTo(obs.x + obs.width, relRight);
       ctx.closePath();
       ctx.fill();
 
       // Deep dark interior shaft fading into abyss
-      const shaftGrad = ctx.createLinearGradient(0, midY + 2, 0, bedY);
-      shaftGrad.addColorStop(0, '#1E293B');
-      shaftGrad.addColorStop(0.35, '#0F172A');
-      shaftGrad.addColorStop(1, '#020617');
-      ctx.fillStyle = shaftGrad;
-      ctx.fillRect(obs.x + 6, midY + 2, obs.width - 12, bedY - midY - 2);
+      ctx.fillStyle = mhCached.shaftGrad;
+      ctx.fillRect(obs.x + 6, 2, obs.width - 12, span - 2);
+      ctx.restore();
 
       // Subtle concrete cylinder ring joints for depth perspective
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
@@ -1189,21 +1318,31 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const yRight = getTerrainBaseY(distancePx + pitEnd);
       const midY = (yLeft + yRight) / 2;
       const bedY = Math.min(LOGICAL_H - 26, midY + obs.height);
+      const span = Math.max(12, bedY - midY);
+
+      let trCached = trenchGradCache.get(obs);
+      if (!trCached || Math.abs(trCached.span - span) > 0.5) {
+        const trenchGrad = ctx.createLinearGradient(0, 0, 0, span);
+        trenchGrad.addColorStop(0, '#92400E');
+        trenchGrad.addColorStop(0.5, '#78350F');
+        trenchGrad.addColorStop(0.85, '#451A03');
+        trenchGrad.addColorStop(1, '#290F02');
+        trCached = { span, grad: trenchGrad };
+        trenchGradCache.set(obs, trCached);
+      }
 
       // Deep trench earth cutaway gradient
-      const trenchGrad = ctx.createLinearGradient(0, midY, 0, bedY);
-      trenchGrad.addColorStop(0, '#92400E');
-      trenchGrad.addColorStop(0.5, '#78350F');
-      trenchGrad.addColorStop(0.85, '#451A03');
-      trenchGrad.addColorStop(1, '#290F02');
-      ctx.fillStyle = trenchGrad;
+      ctx.save();
+      ctx.translate(0, midY);
+      ctx.fillStyle = trCached.grad;
       ctx.beginPath();
-      ctx.moveTo(pitStart, yLeft);
-      ctx.lineTo(pitStart + 6, bedY);
-      ctx.lineTo(pitEnd - 6, bedY);
-      ctx.lineTo(pitEnd, yRight);
+      ctx.moveTo(pitStart, yLeft - midY);
+      ctx.lineTo(pitStart + 6, span);
+      ctx.lineTo(pitEnd - 6, span);
+      ctx.lineTo(pitEnd, yRight - midY);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
 
       // Wooden shoring (iksa) braces inside deep excavation walls
       ctx.fillStyle = '#D97706';
@@ -1358,24 +1497,26 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const h = obs.height;
       const baseY = getTerrainBaseY(distancePx + x + w / 2);
 
-      const lobes = [
-        { cx: x + w * 0.2, r: h * 0.62, color: '#15803D' },
-        { cx: x + w * 0.8, r: h * 0.58, color: '#15803D' },
-        { cx: x + w * 0.42, r: h * 0.82, color: '#16A34A' },
-        { cx: x + w * 0.62, r: h * 0.75, color: '#22C55E' },
-      ];
-
       ctx.save();
       ctx.beginPath();
       ctx.rect(x - 4, baseY - h - 10, w + 8, h + 11);
       ctx.clip();
 
-      lobes.forEach((l) => {
-        ctx.fillStyle = l.color;
-        ctx.beginPath();
-        ctx.arc(l.cx, baseY - l.r * 0.52, l.r, 0, Math.PI * 2);
-        ctx.fill();
-      });
+      ctx.fillStyle = '#15803D';
+      ctx.beginPath();
+      ctx.arc(x + w * 0.2, baseY - h * 0.62 * 0.52, h * 0.62, 0, Math.PI * 2);
+      ctx.arc(x + w * 0.8, baseY - h * 0.58 * 0.52, h * 0.58, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#16A34A';
+      ctx.beginPath();
+      ctx.arc(x + w * 0.42, baseY - h * 0.82 * 0.52, h * 0.82, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#22C55E';
+      ctx.beginPath();
+      ctx.arc(x + w * 0.62, baseY - h * 0.75 * 0.52, h * 0.75, 0, Math.PI * 2);
+      ctx.fill();
 
       ctx.fillStyle = '#86EFAC';
       ctx.beginPath();
@@ -1643,8 +1784,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillStyle = '#FEF08A';
       ctx.fillRect(x + 1.5, chassisY - 9, 3, 3.5);
 
-      const wheels = [x + 13, x + 45];
-      wheels.forEach((wx) => {
+      for (let wi = 0; wi < 2; wi++) {
+        const wx = wi === 0 ? x + 13 : x + 45;
         ctx.fillStyle = '#0F172A';
         ctx.beginPath();
         ctx.arc(wx, baseY - 5.5, 6, 0, Math.PI * 2);
@@ -1653,7 +1794,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         ctx.beginPath();
         ctx.arc(wx, baseY - 5.5, 2.5, 0, Math.PI * 2);
         ctx.fill();
-      });
+      }
 
       drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, false);
     };
@@ -1715,27 +1856,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     };
 
     const renderFrame = () => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const clientW = canvas.clientWidth || DEFAULT_LOGICAL_W;
-      const clientH = canvas.clientHeight || LOGICAL_H;
-      const logicalW = Math.max(280, Math.round(LOGICAL_H * (clientW / clientH)));
-      logicalWRef.current = logicalW;
-
-      const targetW = Math.round(clientW * dpr);
-      const targetH = Math.round(clientH * dpr);
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
-
-      const ctx = canvas.getContext('2d');
+      const ctx = cachedCtx;
       if (!ctx) return;
 
-      const scaleFactor = (clientH / LOGICAL_H) * dpr;
+      const logicalW = cachedLogicalW;
       ctx.save();
-      ctx.scale(scaleFactor, scaleFactor);
+      ctx.scale(cachedScaleFactor, cachedScaleFactor);
 
       const sim = simRef.current;
 
@@ -1744,11 +1870,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fillRect(0, 0, logicalW, LOGICAL_H);
 
       // Deep layered soil cutaway band under terrain curve
-      const soilGrad = ctx.createLinearGradient(0, BASE_GROUND_Y - 25, 0, LOGICAL_H);
-      soilGrad.addColorStop(0, '#E2E8F0');
-      soilGrad.addColorStop(0.45, '#CBD5E1');
-      soilGrad.addColorStop(1, '#94A3B8');
-      ctx.fillStyle = soilGrad;
+      if (cachedSoilGrad) {
+        ctx.fillStyle = cachedSoilGrad;
+      } else {
+        ctx.fillStyle = '#CBD5E1';
+      }
       ctx.beginPath();
       ctx.moveTo(0, LOGICAL_H);
       for (let sx = 0; sx <= logicalW; sx += 8) {
@@ -1760,9 +1886,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fill();
 
       // Subtle geological subsoil strata lines for depth cue
-      [34, 68].forEach((strataDepth) => {
-        ctx.strokeStyle = 'rgba(100, 116, 139, 0.2)';
-        ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.2)';
+      ctx.lineWidth = 1;
+      for (let si = 0; si < strataDepths.length; si++) {
+        const strataDepth = strataDepths[si];
         ctx.beginPath();
         for (let sx = 0; sx <= logicalW; sx += 12) {
           const sy = getTerrainBaseY(sim.distancePx + sx) + strataDepth;
@@ -1770,18 +1897,21 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           else ctx.lineTo(sx, sy);
         }
         ctx.stroke();
-      });
+      }
 
       // Ground cuts (creeks, mud pits, excavations, manholes)
-      const cutRanges: Array<[number, number]> = [];
-      sim.features.forEach((f) => {
+      cutRanges.length = 0;
+      for (let i = 0; i < sim.features.length; i++) {
+        const f = sim.features[i];
         if (f.kind === 'creek' || f.kind === 'mud' || f.kind === 'manhole') {
           cutRanges.push([f.x, f.x + f.width]);
         } else if (f.kind === 'excavation') {
           cutRanges.push([f.x + 14, f.x + f.width]);
         }
-      });
-      cutRanges.sort((a, b) => a[0] - b[0]);
+      }
+      if (cutRanges.length > 1) {
+        cutRanges.sort((a, b) => a[0] - b[0]);
+      }
 
       ctx.strokeStyle = '#475569';
       ctx.lineWidth = 2;
@@ -1797,7 +1927,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         ctx.stroke();
       };
 
-      for (const [cutStart, cutEnd] of cutRanges) {
+      for (let i = 0; i < cutRanges.length; i++) {
+        const cutStart = cutRanges[i][0];
+        const cutEnd = cutRanges[i][1];
         const clampedStart = Math.max(0, Math.min(logicalW, cutStart));
         const clampedEnd = Math.max(0, Math.min(logicalW, cutEnd));
         if (clampedStart > segmentStart) {
@@ -1815,8 +1947,15 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const tickStep = 28;
       const tickOffset = sim.groundScroll % tickStep;
       for (let tx = -tickOffset; tx < logicalW; tx += tickStep) {
-        const inCut = cutRanges.some(([s, e]) => tx >= s && tx <= e);
-        if (!inCut && tx >= 0) {
+        if (tx < 0) continue;
+        let inCut = false;
+        for (let ci = 0; ci < cutRanges.length; ci++) {
+          if (tx >= cutRanges[ci][0] && tx <= cutRanges[ci][1]) {
+            inCut = true;
+            break;
+          }
+        }
+        if (!inCut) {
           const ty = getTerrainBaseY(sim.distancePx + tx);
           ctx.beginPath();
           ctx.moveTo(tx, ty);
@@ -1826,7 +1965,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       }
 
       // Draw all terrain features
-      sim.features.forEach((f) => {
+      for (let i = 0; i < sim.features.length; i++) {
+        const f = sim.features[i];
         switch (f.kind) {
           case 'creek':
             drawCreekCut(ctx, f, sim.distancePx, sim.runPhase);
@@ -1871,7 +2011,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             drawMappingDrone(ctx, f, sim.distancePx, sim.animTime);
             break;
         }
-      });
+      }
+      void cachedClientW;
+      void cachedClientH;
 
       const support = getSupportInfoAtX(
         POLE_X,
@@ -1978,32 +2120,34 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
         if (nextScore !== sim.score) {
           sim.score = nextScore;
-          setDistance(nextScore);
+          if (distanceTextRef.current) {
+            distanceTextRef.current.textContent = `${nextScore} m`;
+          }
         }
 
         // Spare lives & tier transitions unlock monotonically based on world progression
         if (nextScore >= TIER_TURBO_SCORE && !sim.turboStarted) {
           sim.turboStarted = true;
           sim.noticeTimer = 2.0;
-          setPhaseNotice(t('3000 m · Hız Artışı Başladı!'));
+          setPhaseNotice(tRef.current('3000 m · Hız Artışı Başladı!'));
         } else if (nextWorldMeters >= TIER_EXPERT_SCORE && sim.grantedLifeTier < 1000) {
           sim.grantedLifeTier = 1000;
           sim.spareLives = Math.max(sim.spareLives, 3);
           setSpareLives(sim.spareLives);
           sim.noticeTimer = 2.0;
-          setPhaseNotice(t('Uzman Parkur · 3 Yedek Can'));
+          setPhaseNotice(tRef.current('Uzman Parkur · 3 Yedek Can'));
         } else if (nextWorldMeters >= TIER_HARD_SCORE && sim.grantedLifeTier < 500) {
           sim.grantedLifeTier = 500;
           sim.spareLives = Math.max(sim.spareLives, 2);
           setSpareLives(sim.spareLives);
           sim.noticeTimer = 2.0;
-          setPhaseNotice(t('İleri Parkur · 2 Yedek Can'));
+          setPhaseNotice(tRef.current('İleri Parkur · 2 Yedek Can'));
         } else if (nextWorldMeters >= TIER_MEDIUM_SCORE && sim.grantedLifeTier < 250) {
           sim.grantedLifeTier = 250;
           sim.spareLives = Math.max(sim.spareLives, 1);
           setSpareLives(sim.spareLives);
           sim.noticeTimer = 2.0;
-          setPhaseNotice(t('Orta Parkur · +1 Yedek Can'));
+          setPhaseNotice(tRef.current('Orta Parkur · +1 Yedek Can'));
         }
         sim.lastMilestone = Math.max(sim.lastMilestone, Math.floor(nextScore / 100));
 
@@ -2232,7 +2376,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           sim.penaltyPoints += PENALTY_DEDUCTION;
           const penalizedScore = Math.max(0, Math.floor(sim.distancePx / PX_PER_METER) - sim.penaltyPoints);
           sim.score = penalizedScore;
-          setDistance(penalizedScore);
+          if (distanceTextRef.current) {
+            distanceTextRef.current.textContent = `${penalizedScore} m`;
+          }
           sim.invulnerableTimer = 1.1;
           sim.poleVy = 0;
           if (sim.poleY > poleBaseGroundY) {
@@ -2256,10 +2402,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               sim.isGrounded = true;
             }
             sim.noticeTimer = 1.6;
-            setPhaseNotice(t('Yedek Can Kullanıldı!'));
+            setPhaseNotice(tRef.current('Yedek Can Kullanıldı!'));
           } else {
             sim.isHolding = false;
             gameStateRef.current = 'GAME_OVER';
+            needsStaticRenderRef.current = true;
+            setDistance(sim.score);
             setCrashReason(hitReason);
             setGameState('GAME_OVER');
 
@@ -2273,13 +2421,23 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         }
       }
 
-      renderFrame();
+      if (gameStateRef.current === 'PLAYING') {
+        renderFrame();
+      } else if (needsStaticRenderRef.current) {
+        renderFrame();
+        needsStaticRenderRef.current = false;
+      }
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isOpen, activeGame, spawnNextFeature, t]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('resize', syncCanvasMetrics);
+    };
+  }, [isOpen, activeGame, spawnNextFeature]);
 
   if (!isOpen) return null;
 
@@ -2310,7 +2468,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
+      className={`fixed inset-0 z-[120] flex items-center justify-center p-4 animate-in fade-in duration-200 ${
+        activeGame === 'hub' ? 'bg-slate-900/60 backdrop-blur-sm' : 'bg-slate-900/75'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -2359,7 +2519,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 {activeGame === 'runner' ? (
                   <div className="flex items-center gap-2 text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
                     <span>
-                      {t('Mesafe')}: <strong className="text-white">{distance} m</strong>
+                      {t('Mesafe')}: <strong ref={distanceTextRef} className="text-white">{distance} m</strong>
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>
@@ -2788,7 +2948,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               {/* Top-right Spare Lives HUD inside Game Viewport */}
               {gameState !== 'TITLE_MENU' && (
                 <div
-                  className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/85 backdrop-blur-xs border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums pointer-events-none"
+                  className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/95 border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums pointer-events-none"
                   aria-label={`${t('Yedek Can')}: ${spareLives}`}
                 >
                   <i
@@ -2810,7 +2970,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
               {/* Centered Title Overlay inside Fixed Canvas */}
               {gameState === 'TITLE_MENU' && (
-                <div className="absolute inset-0 bg-slate-900/15 backdrop-blur-[1px] flex items-center justify-center p-4 pointer-events-none">
+                <div className="absolute inset-0 bg-slate-900/20 flex items-center justify-center p-4 pointer-events-none">
                   <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-4 max-w-[310px] w-full text-center pointer-events-auto">
                     <p className="text-sm font-black text-slate-900">
                       {t('Arazi Koşusu')}
@@ -2831,7 +2991,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
               {/* Centered Game Over Overlay inside Fixed Canvas */}
               {gameState === 'GAME_OVER' && (
-                <div className="absolute inset-0 bg-slate-900/25 backdrop-blur-[1px] flex items-center justify-center p-4">
+                <div className="absolute inset-0 bg-slate-900/30 flex items-center justify-center p-4">
                   <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-4 max-w-[290px] w-full text-center">
                     <p className="text-sm font-black text-slate-900">
                       {isNewRecord ? t('Yeni Rekor!') : getCrashLabel(crashReason)}
