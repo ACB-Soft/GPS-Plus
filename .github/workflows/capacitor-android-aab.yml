@@ -105,23 +105,30 @@ jobs:
               out_dir = os.path.join(res_dir, folder)
               os.makedirs(out_dir, exist_ok=True)
 
-              # Standard square launcher icon
+              # Standard square launcher icon (72% with breathing room)
               legacy = Image.new("RGBA", (legacy_size, legacy_size), bg_color)
-              icon_scaled = src.resize((legacy_size, legacy_size), Image.Resampling.LANCZOS)
-              legacy.alpha_composite(icon_scaled)
+              sq_size = int(round(legacy_size * 0.72))
+              sq_offset = (legacy_size - sq_size) // 2
+              icon_scaled = src.resize((sq_size, sq_size), Image.Resampling.LANCZOS)
+              legacy.alpha_composite(icon_scaled, (sq_offset, sq_offset))
               legacy.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
 
-              # Round launcher icon
+              # Round launcher icon (64% inside circular mask so corners never clip)
+              round_bg = Image.new("RGBA", (legacy_size, legacy_size), bg_color)
+              rd_size = int(round(legacy_size * 0.64))
+              rd_offset = (legacy_size - rd_size) // 2
+              rd_scaled = src.resize((rd_size, rd_size), Image.Resampling.LANCZOS)
+              round_bg.alpha_composite(rd_scaled, (rd_offset, rd_offset))
               mask = Image.new("L", (legacy_size, legacy_size), 0)
               draw = ImageDraw.Draw(mask)
               draw.ellipse((0, 0, legacy_size - 1, legacy_size - 1), fill=255)
               round_icon = Image.new("RGBA", (legacy_size, legacy_size), (0, 0, 0, 0))
-              round_icon.paste(legacy, (0, 0), mask)
+              round_icon.paste(round_bg, (0, 0), mask)
               round_icon.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
 
-              # Adaptive foreground icon with safe-zone padding (~66%)
+              # Adaptive foreground icon (46% fits square artwork corners inside Android's 66dp safe circle)
               fg_canvas = Image.new("RGBA", (fg_size, fg_size), (0, 0, 0, 0))
-              inner_size = int(round(fg_size * 0.66))
+              inner_size = int(round(fg_size * 0.46))
               fg_scaled = src.resize((inner_size, inner_size), Image.Resampling.LANCZOS)
               offset = (fg_size - inner_size) // 2
               fg_canvas.alpha_composite(fg_scaled, (offset, offset))

@@ -86,10 +86,12 @@ jobs:
           # Apple rejects app icons containing an alpha/transparency channel
           src = Image.open(src_path).convert("RGBA")
           canvas = Image.new("RGBA", (1024, 1024), (226, 232, 240, 255))  # #e2e8f0
-          scaled = src.resize((1024, 1024), Image.Resampling.LANCZOS)
-          canvas.alpha_composite(scaled)
+          inner_size = int(round(1024 * 0.70))
+          offset = (1024 - inner_size) // 2
+          scaled = src.resize((inner_size, inner_size), Image.Resampling.LANCZOS)
+          canvas.alpha_composite(scaled, (offset, offset))
           canvas.convert("RGB").save(out_path, "PNG")
-          print(f"Generated opaque 1024x1024 RGB icon at {out_path}")
+          print(f"Generated padded opaque 1024x1024 RGB icon at {out_path}")
           PY
 
       - name: Install signing certificate and provisioning profile

@@ -13,6 +13,7 @@ import Header from './Header';
 import { useLanguage } from '../utils/LanguageContext';
 import CompactBottomInfoCard, { SelectedMapFeature } from './CompactBottomInfoCard';
 import safeStorage from '../utils/safeStorage';
+import { ParsedKmlBundle } from '../utils/nativeFileOpen';
 
 
 interface Props {
@@ -21,6 +22,8 @@ interface Props {
   settings: AppSettings;
   currentStep?: string | null;
   onNavigate: (step: string) => void;
+  externalImport?: { seq: number; bundle: ParsedKmlBundle } | null;
+  onExternalImportHandled?: () => void;
 }
 
 // Optimized helper components
@@ -556,7 +559,15 @@ const MapTouchWrapper = ({
   );
 };
 
-const StakeoutModule: React.FC<Props> = ({ onBack, initialPoint, settings, currentStep, onNavigate }) => {
+const StakeoutModule: React.FC<Props> = ({
+  onBack,
+  initialPoint,
+  settings,
+  currentStep,
+  onNavigate,
+  externalImport,
+  onExternalImportHandled,
+}) => {
   const { t } = useLanguage();
   const [view, setView] = useState<'MENU' | 'LIST' | 'MANUAL' | 'MAP' | 'ALL_MAP'>((currentStep as any) || (initialPoint ? 'MAP' : 'MENU'));
   const [allMapZoom, setAllMapZoom] = useState(0);
@@ -820,6 +831,39 @@ const StakeoutModule: React.FC<Props> = ({ onBack, initialPoint, settings, curre
   useEffect(() => {
     safeStorage.setItem('stakeout_geometries_v1', JSON.stringify(geometries));
   }, [geometries]);
+
+  const handledImportSeqRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!externalImport || handledImportSeqRef.current === externalImport.seq) {
+      return;
+    }
+    handledImportSeqRef.current = externalImport.seq;
+    const { points: newPoints, geometries: newGeometries, projectNames } = externalImport.bundle;
+
+    if (newPoints.length > 0) {
+      setPoints(prev => [...prev, ...newPoints]);
+    }
+    if (newGeometries.length > 0) {
+      setGeometries(prev => [...prev, ...newGeometries]);
+    }
+    if (projectNames.length > 0) {
+      const normalizedNames = projectNames.map(n => cleanProjectName(n));
+      setHiddenProjects(prev => prev.filter(n => !normalizedNames.includes(cleanProjectName(n))));
+    }
+
+    const coords: [number, number][] = [];
+    newPoints.forEach(p => coords.push([p.lat, p.lng]));
+    newGeometries.forEach(g => g.coordinates.forEach(c => coords.push([c.lat, c.lng])));
+    if (coords.length > 0) {
+      setProjectBoundsTrigger({ coords, time: Date.now() });
+    }
+
+    showToast(
+      `${newPoints.length} ${t("nokta ve")} ${newGeometries.length} ${t("geometri yüklendi")}`,
+      "success"
+    );
+    onExternalImportHandled?.();
+  }, [externalImport]);
   const [userPos, setUserPos] = useState<Coordinate | null>(null);
   const [heading, setHeading] = useState<number | null>(null);
   const [isInvertedDirections, setIsInvertedDirections] = useState<boolean>(() => {

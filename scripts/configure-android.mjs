@@ -99,6 +99,44 @@ function patchAndroidManifest() {
     throw new Error('Could not find .MainActivity in AndroidManifest.xml');
   }
 
+  // Register KML/KMZ file open intent filters inside .MainActivity
+  if (!manifest.includes('application/vnd.google-earth.kml+xml')) {
+    const kmlIntentFilters = `
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/vnd.google-earth.kml+xml" />
+                <data android:mimeType="application/vnd.google-earth.kmz" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.kml" />
+                <data android:pathPattern=".*\\..*\\.kml" />
+                <data android:pathPattern=".*\\..*\\..*\\.kml" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.kml" />
+                <data android:pathPattern=".*\\.KML" />
+                <data android:pathPattern=".*\\..*\\.KML" />
+                <data android:pathPattern=".*\\.kmz" />
+                <data android:pathPattern=".*\\..*\\.kmz" />
+                <data android:pathPattern=".*\\..*\\..*\\.kmz" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.kmz" />
+                <data android:pathPattern=".*\\.KMZ" />
+                <data android:pathPattern=".*\\..*\\.KMZ" />
+            </intent-filter>`;
+    const activityCloseAnchor = /(<activity\b[\s\S]*?android:name="\.MainActivity"[\s\S]*?)(\s*<\/activity>)/;
+    if (!activityCloseAnchor.test(manifest)) {
+      throw new Error('Could not find closing </activity> tag for .MainActivity');
+    }
+    manifest = manifest.replace(activityCloseAnchor, `$1${kmlIntentFilters}$2`);
+  }
+
   // Required permissions for GPS, camera capture, haptics, and network
   const permissions = [
     'android.permission.INTERNET',
@@ -198,8 +236,14 @@ function patchMainActivity() {
 
   const mainActivityJava = `package ${packageName};
 
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.view.View;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
@@ -209,9 +253,18 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final int SYSTEM_BAR_BG_COLOR = Color.parseColor("#e2e8f0");
+    private static final int MAX_IMPORT_BYTES = 25 * 1024 * 1024;
+
+    private volatile String pendingFileJson = null;
+    private volatile boolean pageLoaded = false;
+    private boolean initialized = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -261,12 +314,146 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+
+        // Deliver queued KML/KMZ files as soon as the WebView finishes loading
+        if (getBridge() != null) {
+            getBridge().addWebViewListener(new WebViewListener() {
+                @Override
+                public void onPageLoaded(WebView webView) {
+                    pageLoaded = true;
+                    deliverPendingFile();
+                }
+            });
+        }
+
+        initialized = true;
+        handleIncomingIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (initialized) {
+            handleIncomingIntent(intent);
+        }
     }
 
     @Override
     public void onResume() {
         super.onResume();
         applyLightSystemBarAppearance(getWindow().getDecorView());
+        if (pageLoaded) {
+            deliverPendingFile();
+        }
+    }
+
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
+            return;
+        }
+        final Uri uri = intent.getData();
+        if (uri == null) {
+            return;
+        }
+
+        final String intentMime = intent.getType();
+        // Clear action so configuration changes do not re-import the same file
+        intent.setAction(Intent.ACTION_MAIN);
+        intent.setData(null);
+
+        new Thread(() -> {
+            try {
+                ContentResolver resolver = getContentResolver();
+                String fileName = resolveDisplayName(resolver, uri);
+                String mimeType = intentMime != null ? intentMime : resolver.getType(uri);
+                String lowerName = fileName != null ? fileName.toLowerCase() : "";
+                String lowerMime = mimeType != null ? mimeType.toLowerCase() : "";
+
+                boolean looksSupported =
+                    lowerName.endsWith(".kml") ||
+                    lowerName.endsWith(".kmz") ||
+                    lowerMime.contains("google-earth") ||
+                    lowerMime.equals("application/zip") ||
+                    lowerMime.equals("application/x-zip-compressed");
+
+                if (!looksSupported && !lowerMime.equals("application/octet-stream")) {
+                    return;
+                }
+
+                byte[] bytes = readBytesWithLimit(resolver, uri, MAX_IMPORT_BYTES);
+                if (bytes == null || bytes.length == 0) {
+                    return;
+                }
+
+                JSONObject json = new JSONObject();
+                json.put("fileName", fileName != null && !fileName.isEmpty() ? fileName : "import.kml");
+                json.put("mimeType", mimeType != null ? mimeType : "");
+                json.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+
+                pendingFileJson = json.toString();
+                runOnUiThread(this::deliverPendingFile);
+            } catch (Exception ignored) {
+                // Ignore unreadable or oversized external URIs gracefully
+            }
+        }).start();
+    }
+
+    private void deliverPendingFile() {
+        final String payloadJson = pendingFileJson;
+        if (payloadJson == null || getBridge() == null) {
+            return;
+        }
+        final WebView webView = getBridge().getWebView();
+        if (webView == null || !pageLoaded) {
+            return;
+        }
+        pendingFileJson = null;
+        final String js =
+            "window.__PENDING_NATIVE_FILE__ = " + payloadJson + ";" +
+            "if (window.__GPSPLUS_FILE_LISTENER_READY__) {" +
+            "  window.dispatchEvent(new CustomEvent('gpsplus:open-file', { detail: window.__PENDING_NATIVE_FILE__ }));" +
+            "}";
+        webView.evaluateJavascript(js, null);
+    }
+
+    private String resolveDisplayName(ContentResolver resolver, Uri uri) {
+        Cursor cursor = null;
+        try {
+            cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    return cursor.getString(idx);
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        return uri.getLastPathSegment();
+    }
+
+    private byte[] readBytesWithLimit(ContentResolver resolver, Uri uri, int maxBytes) throws Exception {
+        InputStream in = resolver.openInputStream(uri);
+        if (in == null) {
+            return null;
+        }
+        try (InputStream stream = in; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = stream.read(buffer)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    return null;
+                }
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        }
     }
 
     private void applyLightSystemBarAppearance(View decorView) {

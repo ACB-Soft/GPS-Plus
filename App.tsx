@@ -17,6 +17,12 @@ import { calculateResult } from './utils/MathUtils';
 import { useLanguage } from './utils/LanguageContext';
 import safeStorage from './utils/safeStorage';
 import { deletePointPhoto, deletePointPhotos } from './utils/idbStorage';
+import {
+  NATIVE_OPEN_FILE_EVENT,
+  NativeIncomingFile,
+  ParsedKmlBundle,
+  parseNativeKmlOrKmz,
+} from './utils/nativeFileOpen';
 
 const App = () => {
   const { t } = useLanguage();
@@ -79,6 +85,8 @@ const App = () => {
   const [autoShowMap, setAutoShowMap] = useState(false);
   const [isContinuing, setIsContinuing] = useState(false);
   const [stakeoutInitialPoint, setStakeoutInitialPoint] = useState<StakeoutPoint | null>(null);
+  const [pendingStakeoutImport, setPendingStakeoutImport] = useState<{ seq: number; bundle: ParsedKmlBundle } | null>(null);
+  const [nativeFileToast, setNativeFileToast] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => ({
     defaultCoordinateSystem: safeStorage.getItem('default_coord_system') || 'WGS84',
     defaultAccuracyLimit: parseFloat(safeStorage.getItem('default_accuracy_limit') || '5'),
@@ -150,6 +158,76 @@ const App = () => {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Listen for KML/KMZ files opened from Android/iOS OS intents (never fires in normal PWA/browser)
+  useEffect(() => {
+    let isMounted = true;
+    let isProcessing = false;
+
+    const showNativeNotice = (msg: string) => {
+      if (!isMounted) return;
+      setNativeFileToast(msg);
+      window.setTimeout(() => {
+        if (isMounted) setNativeFileToast(null);
+      }, 3500);
+    };
+
+    const handleNativeFile = async (payload?: NativeIncomingFile | null) => {
+      if (!payload || !payload.base64 || isProcessing) return;
+      isProcessing = true;
+      window.__PENDING_NATIVE_FILE__ = null;
+
+      try {
+        const bundle = await parseNativeKmlOrKmz(payload);
+        if (!isMounted) return;
+        if (bundle.points.length === 0 && bundle.geometries.length === 0) {
+          showNativeNotice(t("KML dosyaları içerisinde veri bulunamadı."));
+          return;
+        }
+        setStakeoutInitialPoint(null);
+        setPendingStakeoutImport({ seq: Date.now(), bundle });
+
+        if (viewRef.current !== 'stakeout' || subViewRef.current !== 'ALL_MAP') {
+          try {
+            const currentState = window.history.state;
+            const currentIndex = (currentState && typeof currentState.index === 'number') ? currentState.index : 0;
+            window.history.pushState({ view: 'stakeout', subView: 'ALL_MAP', index: currentIndex + 1 }, '');
+          } catch (err) {
+            console.warn('History API restricted:', err);
+          }
+          setView('stakeout');
+          setSubView('ALL_MAP');
+        }
+      } catch (err: any) {
+        console.error('Native KML/KMZ import error:', err);
+        if (err?.message === 'KMZ_NO_KML') {
+          showNativeNotice(t("KMZ dosyası içerisinde KML bulunamadı."));
+        } else {
+          showNativeNotice(t("KMZ dosyası okunamadı."));
+        }
+      } finally {
+        isProcessing = false;
+      }
+    };
+
+    const onOpenFileEvent = (e: Event) => {
+      const customEvent = e as CustomEvent<NativeIncomingFile>;
+      handleNativeFile(customEvent.detail || window.__PENDING_NATIVE_FILE__);
+    };
+
+    window.__GPSPLUS_FILE_LISTENER_READY__ = true;
+    window.addEventListener(NATIVE_OPEN_FILE_EVENT, onOpenFileEvent);
+
+    if (window.__PENDING_NATIVE_FILE__) {
+      handleNativeFile(window.__PENDING_NATIVE_FILE__);
+    }
+
+    return () => {
+      isMounted = false;
+      window.__GPSPLUS_FILE_LISTENER_READY__ = false;
+      window.removeEventListener(NATIVE_OPEN_FILE_EVENT, onOpenFileEvent);
+    };
   }, []);
 
   // Recalculate locations when calculation method changes
@@ -453,7 +531,15 @@ const App = () => {
             settings={settings}
             currentStep={subView}
             onNavigate={(step) => navigateTo('stakeout', step)}
+            externalImport={pendingStakeoutImport}
+            onExternalImportHandled={() => setPendingStakeoutImport(null)}
           />
+        )}
+
+        {nativeFileToast && (
+          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] px-4 py-2.5 rounded-2xl bg-slate-800 text-white text-sm font-semibold shadow-lg">
+            {nativeFileToast}
+          </div>
         )}
 
         {view === 'capture' && (
