@@ -1,0 +1,221 @@
+name: Build iOS IPA (Capacitor)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: 'iOS build number / CFBundleVersion (positive integer, increment for each upload)'
+        required: false
+        default: '1'
+        type: string
+      marketing_version:
+        description: 'iOS version / CFBundleShortVersionString (leave empty to use package.json version)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate required Apple signing secrets
+        env:
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$IOS_CERTIFICATE_P12_BASE64" ] && missing="$missing IOS_CERTIFICATE_P12_BASE64"
+          [ -z "$IOS_CERTIFICATE_PASSWORD" ] && missing="$missing IOS_CERTIFICATE_PASSWORD"
+          [ -z "$IOS_PROVISION_PROFILE_BASE64" ] && missing="$missing IOS_PROVISION_PROFILE_BASE64"
+          [ -z "$IOS_TEAM_ID" ] && missing="$missing IOS_TEAM_ID"
+          [ -z "$IOS_KEYCHAIN_PASSWORD" ] && missing="$missing IOS_KEYCHAIN_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required GitHub Secrets for iOS signing:$missing"
+            exit 1
+          fi
+
+      - name: Check Xcode version
+        run: xcodebuild -version
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Generate and sync Capacitor iOS project (SPM)
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: Generate opaque 1024x1024 App Store icon from pwa-512x512.png
+        run: |
+          if ! python3 -c "import PIL" 2>/dev/null; then
+            python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          fi
+          python3 - <<'PY'
+          import os
+          from PIL import Image
+
+          src_path = "public/pwa-512x512.png"
+          out_path = "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
+          os.makedirs(os.path.dirname(out_path), exist_ok=True)
+
+          # Apple rejects app icons containing an alpha/transparency channel
+          src = Image.open(src_path).convert("RGBA")
+          canvas = Image.new("RGBA", (1024, 1024), (226, 232, 240, 255))  # #e2e8f0
+          scaled = src.resize((1024, 1024), Image.Resampling.LANCZOS)
+          canvas.alpha_composite(scaled)
+          canvas.convert("RGB").save(out_path, "PNG")
+          print(f"Generated opaque 1024x1024 RGB icon at {out_path}")
+          PY
+
+      - name: Install signing certificate and provisioning profile
+        env:
+          KEYCHAIN_PATH: ${{ runner.temp }}/ios-build.keychain-db
+          CERT_PATH: ${{ runner.temp }}/ios-distribution.p12
+          PROFILE_TMP_PATH: ${{ runner.temp }}/ios-profile.mobileprovision
+          PROFILE_PLIST_PATH: ${{ runner.temp }}/ios-profile.plist
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          IOS_KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+        run: |
+          # Decode certificate and provisioning profile
+          printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | tr -d '[:space:]' | base64 -D > "$CERT_PATH"
+          printf '%s' "$IOS_PROVISION_PROFILE_BASE64" | tr -d '[:space:]' | base64 -D > "$PROFILE_TMP_PATH"
+
+          # Create temporary keychain and import distribution certificate
+          security create-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$IOS_KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+          echo "Installed code-signing identities:"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+          # Extract provisioning profile metadata and install by UUID
+          security cms -D -i "$PROFILE_TMP_PATH" > "$PROFILE_PLIST_PATH"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$PROFILE_PLIST_PATH")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$PROFILE_PLIST_PATH")
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PROFILE_TMP_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+
+          echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
+          echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
+          echo "Installed provisioning profile: $PROFILE_NAME ($PROFILE_UUID)"
+
+      - name: Configure iOS Info.plist, versioning, and manual signing
+        env:
+          IOS_BUILD_NUMBER: ${{ inputs.build_number }}
+          IOS_MARKETING_VERSION: ${{ inputs.marketing_version }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_PROVISION_PROFILE_NAME: ${{ env.PROFILE_NAME }}
+          IOS_BUNDLE_ID: com.bsrmaps.gpsplus
+        run: node scripts/configure-ios.mjs
+
+      - name: Create ExportOptions.plist
+        env:
+          EXPORT_OPTIONS_PATH: ${{ runner.temp }}/ExportOptions.plist
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          PROFILE_NAME: ${{ env.PROFILE_NAME }}
+        run: |
+          cat > "$EXPORT_OPTIONS_PATH" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>${IOS_TEAM_ID}</string>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.bsrmaps.gpsplus</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Archive iOS app (SPM)
+        env:
+          ARCHIVE_PATH: ${{ runner.temp }}/GPSPlus.xcarchive
+        run: |
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            TARGET_FLAG=(-workspace ios/App/App.xcworkspace)
+          else
+            TARGET_FLAG=(-project ios/App/App.xcodeproj)
+          fi
+          xcodebuild "${TARGET_FLAG[@]}" \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            archive
+
+      - name: Export signed IPA
+        env:
+          ARCHIVE_PATH: ${{ runner.temp }}/GPSPlus.xcarchive
+          EXPORT_OPTIONS_PATH: ${{ runner.temp }}/ExportOptions.plist
+        run: |
+          mkdir -p build/ipa
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath build/ipa \
+            -exportOptionsPlist "$EXPORT_OPTIONS_PATH"
+
+      - name: Cleanup temporary signing files and keychain
+        if: always()
+        env:
+          KEYCHAIN_PATH: ${{ runner.temp }}/ios-build.keychain-db
+          CERT_PATH: ${{ runner.temp }}/ios-distribution.p12
+          PROFILE_TMP_PATH: ${{ runner.temp }}/ios-profile.mobileprovision
+          PROFILE_PLIST_PATH: ${{ runner.temp }}/ios-profile.plist
+          EXPORT_OPTIONS_PATH: ${{ runner.temp }}/ExportOptions.plist
+        run: |
+          security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          security list-keychain -d user -s login.keychain-db 2>/dev/null || true
+          if [ -n "${PROFILE_UUID:-}" ]; then
+            rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+          fi
+          rm -f "$CERT_PATH" "$PROFILE_TMP_PATH" "$PROFILE_PLIST_PATH" "$EXPORT_OPTIONS_PATH"
+
+      - name: Upload signed IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gps-plus-release-ipa
+          path: build/ipa/*.ipa
+          if-no-files-found: error
+          retention-days: 14

@@ -146,6 +146,145 @@ function patchIconBackground() {
   console.log('Updated ic_launcher_background.xml to #e2e8f0');
 }
 
+function patchStylesXml() {
+  const stylesPath = path.join(appDir, 'src', 'main', 'res', 'values', 'styles.xml');
+  if (!fs.existsSync(stylesPath)) {
+    return;
+  }
+  let xml = fs.readFileSync(stylesPath, 'utf8');
+  if (!xml.includes('android:windowBackground')) {
+    const target = /(<style\s+name="AppTheme\.NoActionBar"[^>]*>)/;
+    if (target.test(xml)) {
+      xml = xml.replace(
+        target,
+        `$1\n        <item name="android:windowBackground">#e2e8f0</item>\n        <item name="android:statusBarColor">#e2e8f0</item>\n        <item name="android:navigationBarColor">#e2e8f0</item>\n        <item name="android:windowLightStatusBar">true</item>`
+      );
+      fs.writeFileSync(stylesPath, xml, 'utf8');
+      console.log('Patched styles.xml with light #e2e8f0 system bar colors');
+    }
+  }
+}
+
+function findMainActivityJava(dir) {
+  if (!fs.existsSync(dir)) {
+    return null;
+  }
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const found = findMainActivityJava(fullPath);
+      if (found) return found;
+    } else if (entry.name === 'MainActivity.java') {
+      return fullPath;
+    }
+  }
+  return null;
+}
+
+function patchMainActivity() {
+  const javaRoot = path.join(appDir, 'src', 'main', 'java');
+  const mainActivityPath = findMainActivityJava(javaRoot);
+  if (!mainActivityPath) {
+    throw new Error(`Could not find MainActivity.java under ${javaRoot}`);
+  }
+
+  const existing = fs.readFileSync(mainActivityPath, 'utf8');
+  const packageMatch = existing.match(/^\s*package\s+([a-zA-Z0-9_.]+)\s*;/m);
+  if (!packageMatch) {
+    throw new Error(`Could not parse package declaration in ${mainActivityPath}`);
+  }
+  const packageName = packageMatch[1];
+
+  const mainActivityJava = `package ${packageName};
+
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.View;
+import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    private static final int SYSTEM_BAR_BG_COLOR = Color.parseColor("#e2e8f0");
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        final View decorView = getWindow().getDecorView();
+        decorView.setBackgroundColor(SYSTEM_BAR_BG_COLOR);
+
+        // Dark status and navigation bar icons on light #e2e8f0 background
+        applyLightSystemBarAppearance(decorView);
+
+        // Apply native system bar, display cutout, and IME insets so WebView never overlaps status/nav bars
+        final View contentView = findViewById(android.R.id.content);
+        if (contentView != null) {
+            contentView.setBackgroundColor(SYSTEM_BAR_BG_COLOR);
+            ViewCompat.setOnApplyWindowInsetsListener(contentView, (v, insets) -> {
+                Insets systemBars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+                int bottomPadding = Math.max(systemBars.bottom, ime.bottom);
+                v.setPadding(systemBars.left, systemBars.top, systemBars.right, bottomPadding);
+
+                // Zero out consumed insets so WebView does not apply duplicate CSS safe-area padding
+                return new WindowInsetsCompat.Builder(insets)
+                    .setInsets(
+                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout(),
+                        Insets.NONE
+                    )
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .build();
+            });
+            ViewCompat.requestApplyInsets(contentView);
+        }
+
+        // Route hardware/gesture Back button through WebView history (matches PWA popstate navigation)
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        applyLightSystemBarAppearance(getWindow().getDecorView());
+    }
+
+    private void applyLightSystemBarAppearance(View decorView) {
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), decorView);
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(true);
+            controller.setAppearanceLightNavigationBars(true);
+        }
+    }
+}
+`;
+
+  fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
+  console.log(`Patched ${path.relative(rootDir, mainActivityPath)} (native system bar insets + back button history handler)`);
+}
+
 patchBuildGradle();
 patchAndroidManifest();
 patchIconBackground();
+patchStylesXml();
+patchMainActivity();

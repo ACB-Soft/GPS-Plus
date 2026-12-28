@@ -30,3 +30,12 @@ android/
 *.p12
 local-keystore-DELETE-AFTER-DOWNLOAD/
 
+# Capacitor iOS & Apple signing files
+ios/
+build/
+*.ipa
+*.mobileprovision
+*.cer
+*.p8
+
+
