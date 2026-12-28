@@ -136,7 +136,7 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
           chmod 600 "$KEYSTORE_FILE"
 
-      - name: Build signed release AAB
+      - name: Build signed release AAB and APK
         working-directory: android
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/upload-keystore.jks
@@ -145,9 +145,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
-          ./gradlew bundleRelease --no-daemon
+          ./gradlew bundleRelease assembleRelease --no-daemon
 
-      - name: Verify AAB signature
+      - name: Verify AAB and APK signatures
         run: |
           AAB_FILE=$(find android/app/build/outputs/bundle/release -name "*.aab" | head -n 1)
           if [ -z "$AAB_FILE" ]; then
@@ -157,6 +157,17 @@ jobs:
           VERIFY_OUTPUT=$(jarsigner -verify "$AAB_FILE" 2>&1)
           echo "$VERIFY_OUTPUT"
           echo "$VERIFY_OUTPUT" | grep -q "jar verified."
+
+          APK_FILE=$(find android/app/build/outputs/apk/release -name "*.apk" ! -name "*unsigned*" | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            echo "::error::No signed .apk file found in android/app/build/outputs/apk/release/"
+            exit 1
+          fi
+          echo "Found signed APK: $APK_FILE"
+          APKSIGNER=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_FILE"
+          fi
 
       - name: Remove temporary keystore
         if: always()
@@ -169,5 +180,15 @@ jobs:
         with:
           name: gps-plus-release-aab
           path: android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gps-plus-release-apk
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            !android/app/build/outputs/apk/release/*unsigned*.apk
           if-no-files-found: error
           retention-days: 14
