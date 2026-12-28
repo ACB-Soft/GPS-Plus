@@ -27,4 +27,6 @@ dist-ssr
 android/
 *.jks
 *.keystore
+*.p12
+local-keystore-DELETE-AFTER-DOWNLOAD/
 
