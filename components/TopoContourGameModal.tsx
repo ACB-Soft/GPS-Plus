@@ -66,6 +66,13 @@ interface FloatingPenalty {
   timer: number;
 }
 
+interface HighScoreEntry {
+  id: string;
+  name: string;
+  score: number;
+  stage: StageNumber;
+}
+
 interface Props {
   isOpen: boolean;
   onClose: () => void;
@@ -115,7 +122,125 @@ const getAirPaceScale = (speed: number): number =>
   1 + Math.min(0.48, Math.max(0, (speed - 260) * 0.00145));
 
 const HIGH_SCORE_KEY = 'topo_contour_game_best_distance';
+const TOP_SCORES_KEY = 'topo_contour_game_top5_scores';
+const LAST_PLAYER_NAME_KEY = 'topo_contour_game_player_name';
+const LAST_STAGE_SCORES_KEY = 'topo_contour_game_last_stage_scores';
+const MAX_TOP_SCORES = 5;
 const MAX_UNLOCKED_STAGE_KEY = 'topo_contour_game_max_unlocked_stage';
+
+const loadLastStageScores = (): Record<StageNumber, number> => {
+  const empty: Record<StageNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  try {
+    const raw = safeStorage.getItem(LAST_STAGE_SCORES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        ([1, 2, 3, 4] as StageNumber[]).forEach((st) => {
+          const val = Math.floor(Number((parsed as Record<string, unknown>)[String(st)]) || 0);
+          empty[st] = val > 0 ? val : 0;
+        });
+      }
+    }
+    // Backfill Stage 1 score for users who unlocked Stage 2+ before per-stage score tracking existed
+    const unlocked = parseInt(safeStorage.getItem(MAX_UNLOCKED_STAGE_KEY) || '1', 10);
+    if (empty[1] === 0 && Number.isFinite(unlocked) && unlocked >= 2) {
+      const rawTop = safeStorage.getItem(TOP_SCORES_KEY);
+      if (rawTop) {
+        const parsedTop = JSON.parse(rawTop);
+        if (Array.isArray(parsedTop)) {
+          const stage1Score = parsedTop
+            .filter(
+              (item): item is { stage?: unknown; score?: unknown } =>
+                Boolean(item) && typeof item === 'object' && Number(item.stage) === 1
+            )
+            .map((item) => Math.floor(Number(item.score) || 0))
+            .filter((score) => score > 0 && score <= STAGE_LENGTH_METERS)
+            .sort((a, b) => b - a)[0];
+          if (stage1Score) {
+            empty[1] = stage1Score;
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed storage data
+  }
+  return empty;
+};
+
+const saveLastStageScores = (scores: Record<StageNumber, number>) => {
+  try {
+    safeStorage.setItem(LAST_STAGE_SCORES_KEY, JSON.stringify(scores));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
+const getPriorStagesTotal = (stage: StageNumber, scores: Record<StageNumber, number>): number => {
+  let sum = 0;
+  for (let s = 1; s < stage; s++) {
+    sum += scores[s as StageNumber] || 0;
+  }
+  return sum;
+};
+
+const normalizeStage = (val: unknown): StageNumber => {
+  const n = Number(val);
+  if (n >= 4) return 4;
+  if (n >= 3) return 3;
+  if (n >= 2) return 2;
+  return 1;
+};
+
+const loadTopScores = (): HighScoreEntry[] => {
+  try {
+    const raw = safeStorage.getItem(TOP_SCORES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const cleaned: HighScoreEntry[] = parsed
+          .filter(
+            (item): item is { id?: unknown; name?: unknown; score?: unknown; stage?: unknown } =>
+              Boolean(item) && typeof item === 'object'
+          )
+          .map((item, idx) => ({
+            id: typeof item.id === 'string' && item.id.trim() ? item.id : `entry-${idx}-${Date.now()}`,
+            name: typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 20) : 'Topoğraf',
+            score: Math.max(0, Math.floor(Number(item.score) || 0)),
+            stage: normalizeStage(item.stage),
+          }))
+          .filter((item) => item.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, MAX_TOP_SCORES);
+        if (cleaned.length > 0) {
+          return cleaned;
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed storage data
+  }
+  const legacy = parseInt(safeStorage.getItem(HIGH_SCORE_KEY) || '0', 10);
+  if (Number.isFinite(legacy) && legacy > 0) {
+    return [{ id: 'legacy-1', name: 'Topoğraf', score: Math.floor(legacy), stage: 1 }];
+  }
+  return [];
+};
+
+const saveTopScores = (entries: HighScoreEntry[]) => {
+  try {
+    safeStorage.setItem(TOP_SCORES_KEY, JSON.stringify(entries.slice(0, MAX_TOP_SCORES)));
+    safeStorage.setItem(HIGH_SCORE_KEY, String(entries[0]?.score ?? 0));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
+const qualifiesForTop5 = (score: number, entries: HighScoreEntry[]): boolean => {
+  if (score <= 0) return false;
+  if (entries.length < MAX_TOP_SCORES) return true;
+  return score > entries[entries.length - 1].score;
+};
 
 let activeStageForTerrain: StageNumber = 1;
 
@@ -183,25 +308,38 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   });
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [distance, setDistance] = useState(0);
+  const [totalScore, setTotalScore] = useState(0);
+  const [lastStageScore, setLastStageScore] = useState(0);
   const [spareLives, setSpareLives] = useState(0);
   const [phaseNotice, setPhaseNotice] = useState<string | null>(null);
   const [lastPenaltyPoints, setLastPenaltyPoints] = useState(0);
+  const [topScores, setTopScores] = useState<HighScoreEntry[]>(() => loadTopScores());
   const [highScore, setHighScore] = useState<number>(() => {
-    const raw = parseInt(safeStorage.getItem(HIGH_SCORE_KEY) || '0', 10);
-    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+    const seeded = loadTopScores();
+    return seeded[0]?.score ?? 0;
   });
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [playerNameInput, setPlayerNameInput] = useState<string>(() =>
+    (safeStorage.getItem(LAST_PLAYER_NAME_KEY) || '').slice(0, 20)
+  );
+  const [runScoreSaved, setRunScoreSaved] = useState(false);
+  const [confirmResetLeaderboard, setConfirmResetLeaderboard] = useState(false);
   const [isNewRecord, setIsNewRecord] = useState(false);
   const [crashReason, setCrashReason] = useState<CrashReason>('obstacle');
   const [isForceRotated, setIsForceRotated] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const distanceTextRef = useRef<HTMLElement | null>(null);
+  const scoreTextRef = useRef<HTMLElement | null>(null);
   const logicalWRef = useRef<number>(DEFAULT_LOGICAL_W);
   const poleXRef = useRef<number>(DEFAULT_POLE_X);
   const activePointerIdRef = useRef<number | null>(null);
   const stageRef = useRef<StageNumber>(1);
   const maxUnlockedStageRef = useRef<StageNumber>(maxUnlockedStage);
   const carryOverLivesRef = useRef<number>(0);
+  const stageStartTotalScoreRef = useRef<number>(0);
+  const completedTotalScoreRef = useRef<number>(0);
+  const lastStageScoresRef = useRef<Record<StageNumber, number>>(loadLastStageScores());
 
   const gameStateRef = useRef<GameState>('TITLE_MENU');
   const highScoreRef = useRef<number>(highScore);
@@ -563,15 +701,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   }, []);
 
   const startStage = useCallback(
-    (stageToStart?: StageNumber, startingLives?: number) => {
+    (stageToStart?: StageNumber, startingLives?: number, baseTotalScore?: number) => {
       const targetStage: StageNumber = stageToStart ?? stageRef.current;
       const cfg = STAGE_SPEEDS[targetStage];
       const livesToUse = startingLives ?? carryOverLivesRef.current;
+      const nextBaseTotal = baseTotalScore ?? stageStartTotalScoreRef.current;
 
       stageRef.current = targetStage;
       activeStageForTerrain = targetStage;
       setCurrentStage(targetStage);
       carryOverLivesRef.current = livesToUse;
+      stageStartTotalScoreRef.current = nextBaseTotal;
 
       const sim = simRef.current;
       const logicalW = logicalWRef.current;
@@ -616,9 +756,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       }
 
       setDistance(0);
+      setTotalScore(nextBaseTotal);
+      setLastStageScore(0);
       setLastPenaltyPoints(0);
+      setRunScoreSaved(false);
+      setShowLeaderboard(false);
+      setConfirmResetLeaderboard(false);
       if (distanceTextRef.current) {
-        distanceTextRef.current.textContent = `0 / ${STAGE_LENGTH_METERS} m`;
+        distanceTextRef.current.textContent = `0/${STAGE_LENGTH_METERS} m`;
+      }
+      if (scoreTextRef.current) {
+        scoreTextRef.current.textContent = String(nextBaseTotal);
       }
       setSpareLives(livesToUse);
       setPhaseNotice(`${tRef.current('Bölüm')} ${targetStage}/${TOTAL_STAGES} · ${STAGE_LENGTH_METERS} m`);
@@ -632,8 +780,53 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   );
 
   const resetAndStartGame = useCallback(() => {
-    startStage(stageRef.current, carryOverLivesRef.current);
+    startStage(stageRef.current, carryOverLivesRef.current, stageStartTotalScoreRef.current);
   }, [startStage]);
+
+  const handleSaveRunScore = useCallback(
+    (e?: React.FormEvent) => {
+      e?.preventDefault();
+      if (runScoreSaved || totalScore <= 0) return;
+      const cleanName = playerNameInput.trim().slice(0, 20) || tRef.current('Topoğraf');
+      try {
+        safeStorage.setItem(LAST_PLAYER_NAME_KEY, cleanName);
+      } catch {
+        // Ignore storage errors
+      }
+      const nextEntry: HighScoreEntry = {
+        id: `score-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: cleanName,
+        score: totalScore,
+        stage: currentStage,
+      };
+      setTopScores((prev) => {
+        const next = [...prev, nextEntry]
+          .sort((a, b) => b.score - a.score)
+          .slice(0, MAX_TOP_SCORES);
+        saveTopScores(next);
+        const best = next[0]?.score ?? 0;
+        highScoreRef.current = best;
+        setHighScore(best);
+        return next;
+      });
+      setPlayerNameInput(cleanName);
+      setRunScoreSaved(true);
+    },
+    [currentStage, playerNameInput, runScoreSaved, totalScore]
+  );
+
+  const handleResetTopScores = useCallback(() => {
+    try {
+      safeStorage.removeItem(TOP_SCORES_KEY);
+      safeStorage.removeItem(HIGH_SCORE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setTopScores([]);
+    highScoreRef.current = 0;
+    setHighScore(0);
+    setConfirmResetLeaderboard(false);
+  }, []);
 
   const togglePause = useCallback(() => {
     if (gameStateRef.current === 'PLAYING') {
@@ -654,7 +847,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const startHoldJump = useCallback(
     (pointerId?: number) => {
       if (gameStateRef.current === 'TITLE_MENU') {
-        startStage(stageRef.current, carryOverLivesRef.current);
+        const priorTotal = getPriorStagesTotal(stageRef.current, lastStageScoresRef.current);
+        startStage(stageRef.current, carryOverLivesRef.current, priorTotal);
         return;
       }
       if (
@@ -788,13 +982,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     activeStageForTerrain = 1;
     setCurrentStage(1);
     carryOverLivesRef.current = 0;
+    stageStartTotalScoreRef.current = 0;
+    completedTotalScoreRef.current = 0;
+    lastStageScoresRef.current = loadLastStageScores();
     gameStateRef.current = 'TITLE_MENU';
     needsStaticRenderRef.current = true;
     setGameState('TITLE_MENU');
     setDistance(0);
+    setTotalScore(0);
+    setLastStageScore(0);
     setLastPenaltyPoints(0);
+    setRunScoreSaved(false);
+    setShowLeaderboard(false);
+    setConfirmResetLeaderboard(false);
     if (distanceTextRef.current) {
-      distanceTextRef.current.textContent = `0 / ${STAGE_LENGTH_METERS} m`;
+      distanceTextRef.current.textContent = `0/${STAGE_LENGTH_METERS} m`;
+    }
+    if (scoreTextRef.current) {
+      scoreTextRef.current.textContent = '0';
     }
     setSpareLives(0);
     setPhaseNotice(null);
@@ -824,6 +1029,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     if (!isOpen || activeGame !== 'runner') return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
       if (e.code === 'KeyP') {
         if (e.repeat) return;
         if (gameStateRef.current === 'PLAYING' || gameStateRef.current === 'PAUSED') {
@@ -2507,9 +2720,28 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           const nextLives = sim.spareLives + 1;
           sim.spareLives = nextLives;
           carryOverLivesRef.current = nextLives;
+          const stageFinalScore = Math.max(0, STAGE_LENGTH_METERS - sim.penaltyPoints);
+          const finishedStage = stageRef.current;
+          const updatedStageScores: Record<StageNumber, number> = {
+            ...lastStageScoresRef.current,
+            [finishedStage]: stageFinalScore,
+          };
+          lastStageScoresRef.current = updatedStageScores;
+          saveLastStageScores(updatedStageScores);
+          const runTotal = stageStartTotalScoreRef.current + stageFinalScore;
+          completedTotalScoreRef.current = runTotal;
+          sim.score = stageFinalScore;
           setSpareLives(nextLives);
           setDistance(STAGE_LENGTH_METERS);
+          setLastStageScore(stageFinalScore);
+          setTotalScore(runTotal);
           setLastPenaltyPoints(sim.penaltyPoints);
+          if (scoreTextRef.current) {
+            scoreTextRef.current.textContent = String(runTotal);
+          }
+          if (stageRef.current >= TOTAL_STAGES && runTotal > highScoreRef.current) {
+            setIsNewRecord(true);
+          }
           const unlocked = Math.min(TOTAL_STAGES, stageRef.current + 1) as StageNumber;
           if (unlocked > maxUnlockedStageRef.current) {
             maxUnlockedStageRef.current = unlocked;
@@ -2561,7 +2793,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           sim.score = nextScore;
           sim.lastMilestone = nextWorldMeters;
           if (distanceTextRef.current) {
-            distanceTextRef.current.textContent = `${nextWorldMeters} / ${STAGE_LENGTH_METERS} m`;
+            distanceTextRef.current.textContent = `${nextWorldMeters}/${STAGE_LENGTH_METERS} m`;
+          }
+          if (scoreTextRef.current) {
+            scoreTextRef.current.textContent = String(stageStartTotalScoreRef.current + nextScore);
           }
         }
 
@@ -2575,7 +2810,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           sim.floatingPenalty = null;
           setPhaseNotice(tRef.current('GNSS Alıcısı Sökülüyor...'));
           if (distanceTextRef.current) {
-            distanceTextRef.current.textContent = `${STAGE_LENGTH_METERS} / ${STAGE_LENGTH_METERS} m`;
+            distanceTextRef.current.textContent = `${STAGE_LENGTH_METERS}/${STAGE_LENGTH_METERS} m`;
+          }
+          if (scoreTextRef.current) {
+            const stageFinalScore = Math.max(0, STAGE_LENGTH_METERS - sim.penaltyPoints);
+            scoreTextRef.current.textContent = String(stageStartTotalScoreRef.current + stageFinalScore);
           }
           gameStateRef.current = 'STAGE_DISMANTLING';
           needsStaticRenderRef.current = true;
@@ -2828,6 +3067,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           sim.penaltyPoints += PENALTY_DEDUCTION;
           const curWorldMeters = Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
           sim.score = Math.max(0, curWorldMeters - sim.penaltyPoints);
+          if (scoreTextRef.current) {
+            scoreTextRef.current.textContent = String(stageStartTotalScoreRef.current + sim.score);
+          }
           sim.invulnerableTimer = 1.1;
           sim.poleVy = 0;
           if (sim.poleY > poleBaseGroundY) {
@@ -2857,17 +3099,19 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             gameStateRef.current = 'GAME_OVER';
             needsStaticRenderRef.current = true;
             const reachedMeters = Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
+            const stageFinalScore = Math.max(0, reachedMeters - sim.penaltyPoints);
+            const runTotal = stageStartTotalScoreRef.current + stageFinalScore;
+            sim.score = stageFinalScore;
             setDistance(reachedMeters);
+            setLastStageScore(stageFinalScore);
+            setTotalScore(runTotal);
             setLastPenaltyPoints(sim.penaltyPoints);
             setCrashReason(hitReason);
-            setGameState('GAME_OVER');
-
-            if (sim.score > highScoreRef.current) {
-              highScoreRef.current = sim.score;
-              setHighScore(sim.score);
-              setIsNewRecord(true);
-              safeStorage.setItem(HIGH_SCORE_KEY, String(sim.score));
+            if (scoreTextRef.current) {
+              scoreTextRef.current.textContent = String(runTotal);
             }
+            setIsNewRecord(runTotal > highScoreRef.current);
+            setGameState('GAME_OVER');
           }
         }
       }
@@ -2984,15 +3228,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 </h2>
 
                 {activeGame === 'runner' ? (
-                  <div className="flex items-center gap-2 text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
+                  <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
                     <span className="text-amber-300 font-bold">
-                      {t('Bölüm')} {currentStage}/{TOTAL_STAGES}
+                      B{currentStage}/{TOTAL_STAGES}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>
-                      <strong ref={distanceTextRef} className="text-white">
-                        {distance} / {STAGE_LENGTH_METERS} m
-                      </strong>
+                    <strong ref={distanceTextRef} className="text-white">
+                      {distance}/{STAGE_LENGTH_METERS} m
+                    </strong>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-emerald-300">
+                      {t('Puan')}: <strong ref={scoreTextRef} className="text-white">{totalScore}</strong>
                     </span>
                   </div>
                 ) : activeGame === 'split' ? (
@@ -3503,14 +3749,15 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               )}
 
               {/* Centered Pause Overlay */}
-              {gameState === 'PAUSED' && (
-                <div className="absolute inset-0 z-10 bg-slate-900/30 flex items-center justify-center p-4">
-                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-4 max-w-[290px] w-full text-center">
+              {gameState === 'PAUSED' && !showLeaderboard && (
+                <div className="absolute inset-0 z-10 bg-slate-900/30 flex items-center justify-center p-3">
+                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-4 max-w-[290px] w-full max-h-[calc(100%-16px)] overflow-y-auto text-center">
                     <p className="text-sm font-black text-slate-900">
                       {t('Oyun Duraklatıldı')}
                     </p>
                     <p className="text-xs font-mono text-slate-500 mt-1">
-                      {t('Bölüm')} {currentStage}/{TOTAL_STAGES}
+                      {t('Bölüm')} {currentStage}/{TOTAL_STAGES} · {t('Toplam Puan')}:{' '}
+                      <strong className="text-slate-800">{stageStartTotalScoreRef.current + simRef.current.score}</strong>
                     </p>
                     <button
                       type="button"
@@ -3521,7 +3768,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => startStage(currentStage, carryOverLivesRef.current)}
+                      onClick={() => startStage(currentStage, carryOverLivesRef.current, stageStartTotalScoreRef.current)}
                       className="mt-1.5 w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
                     >
                       {t('Bölümü Tekrarla')}
@@ -3531,17 +3778,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               )}
 
               {/* Centered Title Overlay with Stage Selector */}
-              {gameState === 'TITLE_MENU' && (
-                <div className="absolute inset-0 bg-slate-900/20 flex items-center justify-center p-4 pointer-events-none">
-                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-4 max-w-[330px] w-full text-center pointer-events-auto">
+              {gameState === 'TITLE_MENU' && !showLeaderboard && (
+                <div className="absolute inset-0 bg-slate-900/20 flex items-center justify-center p-3 pointer-events-none">
+                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-3.5 max-w-[330px] w-full max-h-[calc(100%-12px)] overflow-y-auto text-center pointer-events-auto">
                     <p className="text-sm font-black text-slate-900">
                       {t('Arazi Koşusu')} · {t('Bölüm')} {currentStage}/{TOTAL_STAGES}
                     </p>
-                    <p className="text-xs font-medium text-slate-600 mt-1.5 leading-relaxed">
+                    <p className="text-[11px] font-medium text-slate-600 mt-1 leading-relaxed">
                       {t('2000 m sonundaki GNSS pilye noktasına ulaşıp alıcıyı sökün. Her bölüm sonunda +1 can kazanırsınız.')}
                     </p>
 
-                    <div className="grid grid-cols-4 gap-1.5 mt-3">
+                    <div className="grid grid-cols-4 gap-1.5 mt-2.5">
                       {([1, 2, 3, 4] as StageNumber[]).map((st) => {
                         const unlocked = st <= maxUnlockedStage;
                         const selected = st === currentStage;
@@ -3570,35 +3817,66 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       })}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => startStage(currentStage, carryOverLivesRef.current)}
-                      className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
-                    >
-                      {t('Başla')}
-                    </button>
+                    {currentStage > 1 && (() => {
+                      const priorForSelected = getPriorStagesTotal(currentStage, lastStageScoresRef.current);
+                      const prevLabel = currentStage === 2 ? 'B1' : `B1–B${currentStage - 1}`;
+                      return priorForSelected > 0 ? (
+                        <p className="mt-2 text-[10px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-lg px-2 py-1">
+                          {prevLabel} {t('puanı eklenecek')}: <strong>{priorForSelected}</strong>
+                        </p>
+                      ) : (
+                        <p className="mt-2 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-1">
+                          {t("Önceki bölüm puanı kayıtlı değil. Toplam puan için önce Bölüm 1'i tamamlayın.")}
+                        </p>
+                      );
+                    })()}
+
+                    <div className="flex items-center gap-1.5 mt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const priorTotal = getPriorStagesTotal(currentStage, lastStageScoresRef.current);
+                          startStage(currentStage, carryOverLivesRef.current, priorTotal);
+                        }}
+                        className="flex-1 py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        {t('Başla')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowLeaderboard(true)}
+                        className="py-2.5 px-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                        title={t('En Yüksek 5')}
+                        aria-label={t('En Yüksek 5')}
+                      >
+                        <i className="fas fa-trophy text-[11px] text-amber-600" aria-hidden="true"></i>
+                        <span>{t('Top 5')}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
 
               {/* Stage Complete Overlay after GNSS Dismantling */}
-              {gameState === 'STAGE_COMPLETE' && (
-                <div className="absolute inset-0 bg-slate-900/25 flex items-center justify-center p-4">
-                  <div className="bg-white/95 border border-emerald-200 rounded-2xl shadow-xl px-5 py-4 max-w-[320px] w-full text-center">
-                    <div className="w-10 h-10 mx-auto rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center mb-2">
-                      <i className="fas fa-satellite-dish text-base" aria-hidden="true"></i>
+              {gameState === 'STAGE_COMPLETE' && !showLeaderboard && (
+                <div className="absolute inset-0 bg-slate-900/25 flex items-center justify-center p-3">
+                  <div className="bg-white/95 border border-emerald-200 rounded-2xl shadow-xl px-5 py-3.5 max-w-[330px] w-full max-h-[calc(100%-12px)] overflow-y-auto text-center">
+                    <div className="w-9 h-9 mx-auto rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center mb-1.5">
+                      <i className="fas fa-satellite-dish text-sm" aria-hidden="true"></i>
                     </div>
                     <p className="text-sm font-black text-slate-900">
                       {currentStage >= TOTAL_STAGES
-                        ? t('Tüm Bölümler Tamamlandı!')
+                        ? isNewRecord
+                          ? t('Yeni Rekor! Tüm Bölümler Bitti!')
+                          : t('Tüm Bölümler Tamamlandı!')
                         : `${t('Bölüm')} ${currentStage} ${t('Tamamlandı!')}`}
                     </p>
-                    <p className="text-[11px] font-semibold text-emerald-700 mt-1">
+                    <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
                       {t('GNSS alıcısı söküldü · +1 yedek can')}
                     </p>
-                    <div className="flex items-center justify-center flex-wrap gap-2 text-xs text-slate-600 font-mono tabular-nums mt-2">
+                    <div className="flex items-center justify-center flex-wrap gap-x-2 gap-y-0.5 text-xs text-slate-600 font-mono tabular-nums mt-1.5">
                       <span>
-                        <strong className="text-slate-900">{STAGE_LENGTH_METERS} m</strong>
+                        {t('Bölüm')}: <strong className="text-slate-900">+{lastStageScore}</strong>
                       </span>
                       {lastPenaltyPoints > 0 && (
                         <>
@@ -3611,58 +3889,280 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         <i className="fas fa-heart text-[10px]" aria-hidden="true"></i>×{spareLives}
                       </span>
                     </div>
-                    {currentStage < TOTAL_STAGES ? (
+                    <div className="mt-1.5 py-1 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tabular-nums text-slate-700">
+                      <div>
+                        {t('Toplam Puan')}: <strong className="text-slate-900 font-black">{totalScore}</strong>
+                      </div>
+                      {currentStage > 1 && totalScore - lastStageScore > 0 && (
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {currentStage === 2 ? 'B1' : `B1–B${currentStage - 1}`}:{' '}
+                          {totalScore - lastStageScore} + B{currentStage}: {lastStageScore}
+                        </div>
+                      )}
+                    </div>
+
+                    {currentStage >= TOTAL_STAGES && qualifiesForTop5(totalScore, topScores) && !runScoreSaved && (
+                      <form onSubmit={handleSaveRunScore} className="mt-2.5 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={playerNameInput}
+                          onChange={(e) => setPlayerNameInput(e.target.value.slice(0, 20))}
+                          maxLength={20}
+                          placeholder={t('İsminizi yazın')}
+                          aria-label={t('İsminizi yazın')}
+                          className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          {t('Kaydet')}
+                        </button>
+                      </form>
+                    )}
+
+                    {currentStage >= TOTAL_STAGES && runScoreSaved && (
+                      <p className="mt-2 text-[11px] font-bold text-emerald-700">
+                        <i className="fas fa-check-circle mr-1" aria-hidden="true"></i>
+                        {t('Puanınız en yüksek 5 listesine kaydedildi.')}
+                      </p>
+                    )}
+
+                    <div className="flex items-center gap-1.5 mt-2.5">
+                      {currentStage < TOTAL_STAGES ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            startStage(
+                              (currentStage + 1) as StageNumber,
+                              spareLives,
+                              completedTotalScoreRef.current
+                            )
+                          }
+                          className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                        >
+                          {`${t('Sonraki Bölüm')} (${currentStage + 1}/${TOTAL_STAGES})`}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => startStage(1, 0, 0)}
+                          className="flex-1 py-2.5 px-3 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                        >
+                          {t('Baştan Oyna')}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => startStage((currentStage + 1) as StageNumber, spareLives)}
-                        className="mt-3 w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                        onClick={() => setShowLeaderboard(true)}
+                        className="py-2.5 px-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                        title={t('En Yüksek 5')}
+                        aria-label={t('En Yüksek 5')}
                       >
-                        {`${t('Sonraki Bölüm')} (${currentStage + 1}/${TOTAL_STAGES})`}
+                        <i className="fas fa-trophy text-[11px] text-amber-600" aria-hidden="true"></i>
                       </button>
-                    ) : (
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Centered Game Over Overlay */}
+              {gameState === 'GAME_OVER' && !showLeaderboard && (
+                <div className="absolute inset-0 bg-slate-900/30 flex items-center justify-center p-3">
+                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-3.5 max-w-[330px] w-full max-h-[calc(100%-12px)] overflow-y-auto text-center">
+                    <p className="text-sm font-black text-slate-900">
+                      {isNewRecord ? t('Yeni Rekor!') : getCrashLabel(crashReason)}
+                    </p>
+                    <div className="flex items-center justify-center gap-2 text-xs text-slate-600 font-mono tabular-nums mt-1">
+                      <span>
+                        {t('Bölüm')} <strong className="text-slate-900">{currentStage}</strong>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        <strong className="text-slate-900">{distance}/{STAGE_LENGTH_METERS} m</strong>
+                      </span>
+                    </div>
+                    <div className="mt-1.5 py-1 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tabular-nums text-slate-700">
+                      <div>
+                        {t('Toplam Puan')}: <strong className="text-slate-900 font-black">{totalScore}</strong>
+                        {lastPenaltyPoints > 0 && (
+                          <span className="ml-1.5 text-rose-600">(-{lastPenaltyPoints})</span>
+                        )}
+                      </div>
+                      {currentStage > 1 && totalScore - lastStageScore > 0 && (
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {currentStage === 2 ? 'B1' : `B1–B${currentStage - 1}`}:{' '}
+                          {totalScore - lastStageScore} + B{currentStage}: {lastStageScore}
+                        </div>
+                      )}
+                    </div>
+
+                    {qualifiesForTop5(totalScore, topScores) && !runScoreSaved && (
+                      <form onSubmit={handleSaveRunScore} className="mt-2.5 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={playerNameInput}
+                          onChange={(e) => setPlayerNameInput(e.target.value.slice(0, 20))}
+                          maxLength={20}
+                          placeholder={t('İsminizi yazın')}
+                          aria-label={t('İsminizi yazın')}
+                          className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          {t('Kaydet')}
+                        </button>
+                      </form>
+                    )}
+
+                    {runScoreSaved && (
+                      <p className="mt-2 text-[11px] font-bold text-emerald-700">
+                        <i className="fas fa-check-circle mr-1" aria-hidden="true"></i>
+                        {t('Puanınız en yüksek 5 listesine kaydedildi.')}
+                      </p>
+                    )}
+
+                    <div className="flex items-center gap-1.5 mt-2.5">
                       <button
                         type="button"
-                        onClick={() => startStage(1, 0)}
-                        className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                        onClick={() =>
+                          startStage(currentStage, carryOverLivesRef.current, stageStartTotalScoreRef.current)
+                        }
+                        className="flex-1 py-2.5 px-3 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
                       >
-                        {t('Baştan Oyna')}
+                        {t('Bölümü Tekrarla')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowLeaderboard(true)}
+                        className="py-2.5 px-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                        title={t('En Yüksek 5')}
+                        aria-label={t('En Yüksek 5')}
+                      >
+                        <i className="fas fa-trophy text-[11px] text-amber-600" aria-hidden="true"></i>
+                      </button>
+                    </div>
+                    {currentStage > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => startStage(1, 0, 0)}
+                        className="mt-1.5 w-full py-1.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {t("Bölüm 1'den Başla")}
                       </button>
                     )}
                   </div>
                 </div>
               )}
 
-              {/* Centered Game Over Overlay */}
-              {gameState === 'GAME_OVER' && (
-                <div className="absolute inset-0 bg-slate-900/30 flex items-center justify-center p-4">
-                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-4 max-w-[300px] w-full text-center">
-                    <p className="text-sm font-black text-slate-900">
-                      {isNewRecord ? t('Yeni Rekor!') : getCrashLabel(crashReason)}
-                    </p>
-                    <div className="flex items-center justify-center gap-2 text-xs text-slate-600 font-mono tabular-nums mt-1.5">
-                      <span>
-                        {t('Bölüm')} <strong className="text-slate-900">{currentStage}</strong>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        <strong className="text-slate-900">{distance} / {STAGE_LENGTH_METERS} m</strong>
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => startStage(currentStage, carryOverLivesRef.current)}
-                      className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
-                    >
-                      {t('Bölümü Tekrarla')}
-                    </button>
-                    {currentStage > 1 && (
+              {/* Top 5 High Scores Overlay (read-only names, resettable list) */}
+              {showLeaderboard && (
+                <div className="absolute inset-0 z-30 bg-slate-900/35 flex items-center justify-center p-3">
+                  <div className="bg-white/95 border border-amber-200 rounded-2xl shadow-xl px-4 py-3.5 max-w-[340px] w-full max-h-[calc(100%-12px)] overflow-y-auto">
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <i className="fas fa-trophy text-amber-500 text-sm shrink-0" aria-hidden="true"></i>
+                        <h3 className="text-sm font-black text-slate-900 truncate">
+                          {t('En Yüksek 5 Puan')}
+                        </h3>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => startStage(1, 0)}
-                        className="mt-1.5 w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                        onClick={() => {
+                          setShowLeaderboard(false);
+                          setConfirmResetLeaderboard(false);
+                        }}
+                        className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer shrink-0"
+                        aria-label={t('Kapat')}
                       >
-                        {t("Bölüm 1'den Başla")}
+                        <i className="fas fa-times text-xs" aria-hidden="true"></i>
                       </button>
+                    </div>
+
+                    {topScores.length === 0 ? (
+                      <p className="py-5 text-center text-xs text-slate-500 font-medium">
+                        {t('Henüz kayıtlı puan yok.')}
+                      </p>
+                    ) : (
+                      <ul className="mt-2 divide-y divide-slate-100">
+                        {topScores.map((entry, idx) => (
+                          <li key={entry.id} className="flex items-center gap-2 py-1.5 text-xs">
+                            <span
+                              className={`w-5 h-5 rounded-md font-mono font-black text-[11px] flex items-center justify-center shrink-0 ${
+                                idx === 0
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : idx === 1
+                                    ? 'bg-slate-200 text-slate-700'
+                                    : idx === 2
+                                      ? 'bg-orange-100 text-orange-800'
+                                      : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <span className="flex-1 min-w-0 truncate font-semibold text-slate-800 text-left">
+                              {entry.name}
+                            </span>
+                            <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                              B{entry.stage}
+                            </span>
+                            <strong className="font-mono tabular-nums text-slate-900 shrink-0">
+                              {entry.score}
+                            </strong>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {confirmResetLeaderboard ? (
+                      <div className="mt-2.5 p-2 rounded-xl bg-rose-50 border border-rose-200">
+                        <p className="text-[11px] font-semibold text-rose-800 text-center">
+                          {t('Top 5 listesi sıfırlansın mı?')}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-2">
+                          <button
+                            type="button"
+                            onClick={handleResetTopScores}
+                            className="flex-1 py-1.5 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {t('Evet, Sıfırla')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmResetLeaderboard(false)}
+                            className="flex-1 py-1.5 px-3 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {t('Vazgeç')}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 mt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowLeaderboard(false);
+                            setConfirmResetLeaderboard(false);
+                          }}
+                          className="flex-1 py-2 px-4 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          {t('Kapat')}
+                        </button>
+                        {topScores.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmResetLeaderboard(true)}
+                            className="py-2 px-3 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                            title={t('Listeyi Sıfırla')}
+                            aria-label={t('Listeyi Sıfırla')}
+                          >
+                            <i className="fas fa-trash-alt text-[10px]" aria-hidden="true"></i>
+                            <span>{t('Sıfırla')}</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
