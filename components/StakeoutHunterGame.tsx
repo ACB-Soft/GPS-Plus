@@ -250,8 +250,11 @@ const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
   });
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logicalWRef = useRef<number>(DEFAULT_LOGICAL_W);
+  const isLandscapeRef = useRef<boolean>(isRotatedLandscape);
+  const [isLandscape, setIsLandscape] = useState<boolean>(isRotatedLandscape);
   const rafRef = useRef<number | null>(null);
   const revealTimeRef = useRef<number>(0);
   const hoverRef = useRef<Vec2 | null>(null);
@@ -303,11 +306,15 @@ const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape
   }, [emitStats]);
 
   const getFieldLayout = useCallback((logicalW: number) => {
-    const availW = Math.max(220, logicalW - FIELD_PAD_X * 2);
-    const availH = FIELD_BOTTOM - FIELD_TOP;
+    const landscape = isLandscapeRef.current;
+    const padX = landscape ? 24 : FIELD_PAD_X;
+    const top = landscape ? 22 : FIELD_TOP;
+    const bottom = landscape ? LOGICAL_H - 22 : FIELD_BOTTOM;
+    const availW = Math.max(220, logicalW - padX * 2);
+    const availH = bottom - top;
     const size = Math.min(availW, availH);
     const ox = (logicalW - size) / 2;
-    const oy = FIELD_TOP + (availH - size) / 2;
+    const oy = top + (availH - size) / 2;
     return { ox, oy, size };
   }, []);
 
@@ -404,6 +411,22 @@ const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape
     // Survey paper background
     ctx.fillStyle = '#F1F5F9';
     ctx.fillRect(0, 0, logicalW, LOGICAL_H);
+
+    // Subtle cadastre paper coordinate crosses outside the active sheet
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 1;
+    const markStep = 64;
+    for (let x = markStep; x < logicalW; x += markStep) {
+      for (let y = markStep; y < LOGICAL_H; y += markStep) {
+        if (x > ox - 8 && x < ox + size + 8 && y > oy - 8 && y < oy + size + 8) continue;
+        ctx.beginPath();
+        ctx.moveTo(x - 3, y);
+        ctx.lineTo(x + 3, y);
+        ctx.moveTo(x, y - 3);
+        ctx.lineTo(x, y + 3);
+        ctx.stroke();
+      }
+    }
 
     // Subtle field sheet shadow
     ctx.save();
@@ -796,17 +819,29 @@ const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape
   }, [getFieldLayout, language, t]);
 
   useEffect(() => {
-    drawFrame();
-    const handleResize = () => drawFrame();
-    window.addEventListener('resize', handleResize);
+    const syncOrientation = () => {
+      const el = containerRef.current;
+      const next =
+        isRotatedLandscape ||
+        (el ? el.clientWidth > el.clientHeight * 1.2 : window.innerWidth > window.innerHeight * 1.2);
+      if (isLandscapeRef.current !== next) {
+        isLandscapeRef.current = next;
+        setIsLandscape(next);
+      }
+      drawFrame();
+    };
+    syncOrientation();
+    window.addEventListener('resize', syncOrientation);
+    const containerEl = containerRef.current;
     const canvasEl = canvasRef.current;
     let resizeObserver: ResizeObserver | null = null;
-    if (canvasEl && typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => drawFrame());
-      resizeObserver.observe(canvasEl);
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => syncOrientation());
+      if (containerEl) resizeObserver.observe(containerEl);
+      if (canvasEl) resizeObserver.observe(canvasEl);
     }
     return () => {
-      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('resize', syncOrientation);
       resizeObserver?.disconnect();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
@@ -1021,122 +1056,244 @@ const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape
   };
 
   const remainingProbes = Math.max(0, levelSpec.maxProbes - playerProbesUsed);
+  const showLandscapeSidebar = isLandscape && gameState !== 'TITLE_MENU' && gameState !== 'GAME_OVER';
 
   return (
-    <div className="relative w-full h-full bg-slate-100 select-none overflow-hidden touch-none">
-      <canvas
-        ref={canvasRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerLeave={handlePointerLeave}
-        className="w-full h-full block cursor-crosshair touch-none"
-      />
+    <div
+      ref={containerRef}
+      className={`relative w-full h-full bg-slate-100 select-none overflow-hidden touch-none ${
+        showLandscapeSidebar ? 'flex flex-row' : ''
+      }`}
+    >
+      <div className={showLandscapeSidebar ? 'relative flex-1 min-w-0 h-full overflow-hidden' : 'relative w-full h-full'}>
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+          className="w-full h-full block cursor-crosshair touch-none"
+        />
 
-      {/* Minimalist Top HUD + Active Clue Line */}
-      {gameState !== 'TITLE_MENU' && (
-        <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex flex-col gap-1.5 pointer-events-none">
-          <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl shadow-xs text-xs font-mono tabular-nums text-slate-800">
-              <span className="font-extrabold text-amber-700">P{levelSpec.level}</span>
-              <span className="text-slate-300" aria-hidden="true">·</span>
-              <span className="text-slate-700 font-semibold">
-                {t('Hak')}: <strong className={remainingProbes <= 1 ? 'text-rose-600' : 'text-slate-900'}>{remainingProbes}</strong>
-              </span>
-              <span className="text-slate-300" aria-hidden="true">·</span>
-              <span className="text-slate-500 font-medium">±{Math.round(levelSpec.tolerance * 100)}cm</span>
+        {/* Portrait Top HUD + Active Clue Line */}
+        {!showLandscapeSidebar && gameState !== 'TITLE_MENU' && (
+          <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex flex-col gap-1.5 pointer-events-none">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-2 px-3 py-1 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl shadow-xs text-xs font-mono tabular-nums text-slate-800">
+                <span className="font-extrabold text-amber-700">P{levelSpec.level}</span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="text-slate-700 font-semibold">
+                  {t('Hak')}: <strong className={remainingProbes <= 1 ? 'text-rose-600' : 'text-slate-900'}>{remainingProbes}</strong>
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="text-slate-500 font-medium">±{Math.round(levelSpec.tolerance * 100)}cm</span>
+              </div>
+
+              <div
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/85 backdrop-blur-xs border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums shrink-0"
+                aria-label={`${t('Can')}: ${lives}`}
+              >
+                <i
+                  className={`fas fa-heart text-[11px] ${lives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
+                  aria-hidden="true"
+                ></i>
+                <strong className={lives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
+                  ×{lives}
+                </strong>
+              </div>
             </div>
 
-            <div
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/85 backdrop-blur-xs border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums shrink-0"
-              aria-label={`${t('Can')}: ${lives}`}
-            >
-              <i
-                className={`fas fa-heart text-[11px] ${lives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
-                aria-hidden="true"
-              ></i>
-              <strong className={lives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
-                ×{lives}
-              </strong>
+            {gameState === 'PLAYING' && latestClue && (
+              <div className="self-center px-3 py-0.5 bg-slate-900/88 text-white rounded-full shadow-xs text-[11px] font-mono tabular-nums font-bold tracking-tight whitespace-nowrap">
+                {`P${levelSpec.level}: ${latestClue}`}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Portrait Round Pass Bottom Sheet */}
+        {!showLandscapeSidebar && gameState === 'ROUND_PASS' && evalResult && (
+          <div className="absolute bottom-3 left-3 right-3 z-30 bg-white border border-emerald-200 rounded-2xl shadow-xl px-4 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <i className="fas fa-check-circle text-emerald-600 text-xs shrink-0" aria-hidden="true"></i>
+                  <span className="text-xs font-bold text-slate-900 truncate">
+                    {evalResult.earnedLife ? t('Kusursuz Aplikasyon!') : t('Nokta Bulundu!')}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5 truncate">
+                  <span>
+                    {t('Hata')}: <strong className="text-emerald-700">{formatCm(evalResult.hitDist)}</strong>
+                  </span>
+                  <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                  <span className="text-slate-900 font-bold">+{evalResult.points}</span>
+                  {evalResult.earnedLife && (
+                    <>
+                      <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                      <span className="text-rose-600 font-bold inline-flex items-center gap-1">
+                        <i className="fas fa-heart text-[9px]" aria-hidden="true"></i>
+                        {t('+1 Can')}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={goNextLevel}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shrink-0"
+              >
+                {t('Sonraki Seviye')}
+              </button>
             </div>
           </div>
+        )}
 
-          {gameState === 'PLAYING' && latestClue && (
-            <div className="self-center px-3 py-0.5 bg-slate-900/88 text-white rounded-full shadow-xs text-[11px] font-mono tabular-nums font-bold tracking-tight whitespace-nowrap">
-              {`P${levelSpec.level}: ${latestClue}`}
+        {/* Portrait Round Fail Bottom Sheet */}
+        {!showLandscapeSidebar && gameState === 'ROUND_FAIL' && evalResult && (
+          <div className="absolute bottom-3 left-3 right-3 z-30 bg-white border border-rose-200 rounded-2xl shadow-xl px-4 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <i className="fas fa-circle-xmark text-rose-600 text-xs shrink-0" aria-hidden="true"></i>
+                  <span className="text-xs font-bold text-slate-900 truncate">
+                    {t('Ölçüm hakkı bitti')}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5 truncate">
+                  <span>
+                    {t('En yakın')}: <strong className="text-rose-600">{evalResult.bestDist < 1 ? formatCm(evalResult.bestDist) : `${evalResult.bestDist.toFixed(2)} m`}</strong>
+                  </span>
+                  <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                  <span>
+                    {t('Limit')}: <strong>±{Math.round(levelSpec.tolerance * 100)} cm</strong>
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={retryCurrentLevel}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shrink-0"
+              >
+                {t('Tekrar Dene')}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Landscape Side Control Workbench */}
+      {showLandscapeSidebar && (
+        <aside className="w-[208px] sm:w-[228px] shrink-0 h-full bg-white border-l border-slate-200 p-2.5 flex flex-col justify-between gap-2 overflow-y-auto z-10">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-amber-700 font-mono tabular-nums">
+                P{levelSpec.level}
+              </span>
+              <span
+                className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 border border-slate-200/90 rounded-lg text-[11px] font-mono tabular-nums shrink-0"
+                aria-label={`${t('Can')}: ${lives}`}
+              >
+                <i
+                  className={`fas fa-heart text-[10px] ${lives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
+                  aria-hidden="true"
+                ></i>
+                <strong className={lives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
+                  ×{lives}
+                </strong>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono tabular-nums">
+              <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2 py-1.5">
+                <span className="block text-[9px] uppercase tracking-wider text-slate-400 font-sans font-bold">
+                  {t('Hak')}
+                </span>
+                <strong className={remainingProbes <= 1 ? 'text-rose-600' : 'text-slate-900'}>
+                  {remainingProbes}/{levelSpec.maxProbes}
+                </strong>
+              </div>
+              <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2 py-1.5">
+                <span className="block text-[9px] uppercase tracking-wider text-slate-400 font-sans font-bold">
+                  {t('Limit')}
+                </span>
+                <strong className="text-slate-800">±{Math.round(levelSpec.tolerance * 100)} cm</strong>
+              </div>
+            </div>
+
+            {gameState === 'PLAYING' && latestClue && (
+              <div className="rounded-xl bg-slate-900 text-white px-3 py-2.5 shadow-xs">
+                <span className="block text-[9px] uppercase tracking-wider text-slate-400 font-bold">
+                  {t('Hedef')} P{levelSpec.level}
+                </span>
+                <p className="text-xs font-mono tabular-nums font-bold leading-snug mt-0.5 break-words">
+                  {latestClue}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {gameState === 'PLAYING' && (
+            <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-600">
+              <span>{t('Saha')}</span>
+              <strong className="text-slate-900">
+                {levelSpec.fieldSize}×{levelSpec.fieldSize} m
+              </strong>
             </div>
           )}
-        </div>
-      )}
 
-      {/* Round Pass Bottom Sheet */}
-      {gameState === 'ROUND_PASS' && evalResult && (
-        <div className="absolute bottom-3 left-3 right-3 z-30 bg-white border border-emerald-200 rounded-2xl shadow-xl px-4 py-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
+          {gameState === 'ROUND_PASS' && evalResult && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 space-y-2">
               <div className="flex items-center gap-1.5">
                 <i className="fas fa-check-circle text-emerald-600 text-xs shrink-0" aria-hidden="true"></i>
-                <span className="text-xs font-bold text-slate-900 truncate">
+                <span className="text-xs font-bold text-slate-900 leading-tight">
                   {evalResult.earnedLife ? t('Kusursuz Aplikasyon!') : t('Nokta Bulundu!')}
                 </span>
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5 truncate">
+              <div className="text-[11px] font-mono tabular-nums text-slate-600 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <span>
                   {t('Hata')}: <strong className="text-emerald-700">{formatCm(evalResult.hitDist)}</strong>
                 </span>
-                <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                <span className="text-slate-900 font-bold">+{evalResult.points}</span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <strong className="text-slate-900">+{evalResult.points}</strong>
                 {evalResult.earnedLife && (
-                  <>
-                    <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                    <span className="text-rose-600 font-bold inline-flex items-center gap-1">
-                      <i className="fas fa-heart text-[9px]" aria-hidden="true"></i>
-                      {t('+1 Can')}
-                    </span>
-                  </>
+                  <span className="text-rose-600 font-bold inline-flex items-center gap-1">
+                    <i className="fas fa-heart text-[9px]" aria-hidden="true"></i>
+                    {t('+1 Can')}
+                  </span>
                 )}
               </div>
+              <button
+                type="button"
+                onClick={goNextLevel}
+                className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
+              >
+                {t('Sonraki Seviye')}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={goNextLevel}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shrink-0"
-            >
-              {t('Sonraki Seviye')}
-            </button>
-          </div>
-        </div>
-      )}
+          )}
 
-      {/* Round Fail Bottom Sheet */}
-      {gameState === 'ROUND_FAIL' && evalResult && (
-        <div className="absolute bottom-3 left-3 right-3 z-30 bg-white border border-rose-200 rounded-2xl shadow-xl px-4 py-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
+          {gameState === 'ROUND_FAIL' && evalResult && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 space-y-2">
               <div className="flex items-center gap-1.5">
                 <i className="fas fa-circle-xmark text-rose-600 text-xs shrink-0" aria-hidden="true"></i>
-                <span className="text-xs font-bold text-slate-900 truncate">
+                <span className="text-xs font-bold text-slate-900 leading-tight">
                   {t('Ölçüm hakkı bitti')}
                 </span>
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5 truncate">
-                <span>
-                  {t('En yakın')}: <strong className="text-rose-600">{evalResult.bestDist < 1 ? formatCm(evalResult.bestDist) : `${evalResult.bestDist.toFixed(2)} m`}</strong>
-                </span>
-                <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                <span>
-                  {t('Limit')}: <strong>±{Math.round(levelSpec.tolerance * 100)} cm</strong>
-                </span>
+              <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                {t('En yakın')}: <strong className="text-rose-600">{evalResult.bestDist < 1 ? formatCm(evalResult.bestDist) : `${evalResult.bestDist.toFixed(2)} m`}</strong>
               </div>
+              <button
+                type="button"
+                onClick={retryCurrentLevel}
+                className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
+              >
+                {t('Tekrar Dene')}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={retryCurrentLevel}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shrink-0"
-            >
-              {t('Tekrar Dene')}
-            </button>
-          </div>
-        </div>
+          )}
+        </aside>
       )}
 
       {/* Title Overlay */}

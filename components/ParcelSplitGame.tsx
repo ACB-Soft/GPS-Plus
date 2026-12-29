@@ -697,8 +697,12 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
   });
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logicalWRef = useRef<number>(DEFAULT_LOGICAL_W);
+  const isLandscapeRef = useRef<boolean>(isRotatedLandscape);
+  const prevLayoutRef = useRef<{ ox: number; oy: number; size: number } | null>(null);
+  const [isLandscape, setIsLandscape] = useState<boolean>(isRotatedLandscape);
 
   const specRef = useRef<LevelSpec>(levelSpec);
   const cutsRef = useRef<CutLine[]>([]);
@@ -742,11 +746,15 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
 
   // Compute screen-space parcel geometry for current logicalW
   const getParcelLayout = useCallback((spec: LevelSpec, logicalW: number) => {
-    const availW = Math.max(200, logicalW - PARCEL_PAD_X * 2);
-    const availH = PARCEL_BOTTOM - PARCEL_TOP;
+    const landscape = isLandscapeRef.current;
+    const padX = landscape ? 28 : PARCEL_PAD_X;
+    const top = landscape ? 22 : PARCEL_TOP;
+    const bottom = landscape ? LOGICAL_H - 22 : PARCEL_BOTTOM;
+    const availW = Math.max(200, logicalW - padX * 2);
+    const availH = bottom - top;
     const size = Math.min(availW, availH);
     const ox = (logicalW - size) / 2;
-    const oy = PARCEL_TOP + (availH - size) / 2;
+    const oy = top + (availH - size) / 2;
 
     const vertices: Vec2[] = spec.vertices.map((v) => ({
       x: ox + v.x * size,
@@ -754,7 +762,7 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
     }));
     const triangles = triangulatePolygon(vertices);
 
-    return { ox, oy, size, vertices, triangles };
+    return { ox, oy, size, top, bottom, vertices, triangles };
   }, []);
 
   const drawFrame = useCallback(() => {
@@ -800,7 +808,33 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
 
     const spec = specRef.current;
     const layout = getParcelLayout(spec, logicalW);
-    const { vertices } = layout;
+    const { vertices, top: layoutTop, bottom: layoutBottom } = layout;
+
+    // Remap in-progress cut coordinates if parcel box shifted after rotation/resize
+    const prev = prevLayoutRef.current;
+    if (
+      prev &&
+      prev.size > 0 &&
+      (Math.abs(prev.ox - layout.ox) > 0.5 ||
+        Math.abs(prev.oy - layout.oy) > 0.5 ||
+        Math.abs(prev.size - layout.size) > 0.5)
+    ) {
+      const remap = (pt: Vec2): Vec2 => ({
+        x: layout.ox + ((pt.x - prev.ox) / prev.size) * layout.size,
+        y: layout.oy + ((pt.y - prev.oy) / prev.size) * layout.size,
+      });
+      if (cutsRef.current.length > 0) {
+        cutsRef.current = cutsRef.current.map((c) => ({ a: remap(c.a), b: remap(c.b) }));
+      }
+      if (dragRef.current.a && dragRef.current.b) {
+        dragRef.current = {
+          ...dragRef.current,
+          a: remap(dragRef.current.a),
+          b: remap(dragRef.current.b),
+        };
+      }
+    }
+    prevLayoutRef.current = { ox: layout.ox, oy: layout.oy, size: layout.size };
 
     // 1. Parcel base fill + soft shadow
     ctx.save();
@@ -914,7 +948,7 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
       let badgeY = my + ny * offset;
 
       badgeX = Math.max(24, Math.min(logicalW - 24, badgeX));
-      badgeY = Math.max(PARCEL_TOP - 16, Math.min(PARCEL_BOTTOM + 16, badgeY));
+      badgeY = Math.max(layoutTop - 10, Math.min(layoutBottom + 10, badgeY));
 
       const tagText = `${lenMeters.toFixed(1)}m`;
       ctx.font = '700 8.5px ui-monospace, monospace';
@@ -980,7 +1014,7 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
         if (deg < 0) deg += 180;
         const label = `${deg.toFixed(0)}°`;
         const lx = Math.max(44, Math.min(logicalW - 44, drag.b.x));
-        const ly = Math.max(54, Math.min(LOGICAL_H - 94, drag.b.y - 20));
+        const ly = Math.max(Math.max(18, layoutTop - 8), Math.min(Math.min(LOGICAL_H - 18, layoutBottom + 10), drag.b.y - 20));
         ctx.font = '800 10px ui-monospace, monospace';
         const tw = ctx.measureText(label).width;
         ctx.fillStyle = '#0F172A';
@@ -1007,7 +1041,7 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
         const w = 64;
         const h = 30;
         const cx = Math.max(w / 2 + 6, Math.min(logicalW - w / 2 - 6, parcel.centroid.x));
-        const cy = Math.max(PARCEL_TOP + 6, Math.min(PARCEL_BOTTOM - 6, parcel.centroid.y));
+        const cy = Math.max(layoutTop + 6, Math.min(layoutBottom - 6, parcel.centroid.y));
 
         ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
         ctx.strokeStyle = ok ? strokeCol : '#DC2626';
@@ -1031,17 +1065,29 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
   }, [getParcelLayout]);
 
   useEffect(() => {
-    drawFrame();
-    const handleResize = () => drawFrame();
-    window.addEventListener('resize', handleResize);
+    const syncOrientation = () => {
+      const el = containerRef.current;
+      const next =
+        isRotatedLandscape ||
+        (el ? el.clientWidth > el.clientHeight * 1.2 : window.innerWidth > window.innerHeight * 1.2);
+      if (isLandscapeRef.current !== next) {
+        isLandscapeRef.current = next;
+        setIsLandscape(next);
+      }
+      drawFrame();
+    };
+    syncOrientation();
+    window.addEventListener('resize', syncOrientation);
+    const containerEl = containerRef.current;
     const canvasEl = canvasRef.current;
     let resizeObserver: ResizeObserver | null = null;
-    if (canvasEl && typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => drawFrame());
-      resizeObserver.observe(canvasEl);
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => syncOrientation());
+      if (containerEl) resizeObserver.observe(containerEl);
+      if (canvasEl) resizeObserver.observe(canvasEl);
     }
     return () => {
-      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('resize', syncOrientation);
       resizeObserver?.disconnect();
     };
   }, [drawFrame, levelSpec, gameState, isRotatedLandscape]);
@@ -1354,104 +1400,280 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
     drawFrame();
   };
 
+  const showLandscapeSidebar = isLandscape && gameState !== 'TITLE_MENU' && gameState !== 'GAME_OVER';
+
   return (
-    <div className="relative w-full h-full bg-slate-100 select-none overflow-hidden touch-none">
-      <canvas
-        ref={canvasRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerCancel}
-        className="w-full h-full block cursor-crosshair touch-none"
-      />
+    <div
+      ref={containerRef}
+      className={`relative w-full h-full bg-slate-100 select-none overflow-hidden touch-none ${
+        showLandscapeSidebar ? 'flex flex-row' : ''
+      }`}
+    >
+      <div className={showLandscapeSidebar ? 'relative flex-1 min-w-0 h-full overflow-hidden' : 'relative w-full h-full'}>
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          className="w-full h-full block cursor-crosshair touch-none"
+        />
 
-      {/* Sleek Minimalist Survey Header Bar */}
-      {gameState !== 'TITLE_MENU' && (
-        <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 pointer-events-none">
-          {/* Target parcel badge */}
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl shadow-xs text-xs font-mono tabular-nums text-slate-800">
-            <span className="font-extrabold text-blue-700">
-              {levelSpec.targets.length} {t('Eşit Parça')}
-            </span>
-            <span className="text-slate-300" aria-hidden="true">·</span>
-            <span className="text-slate-600 font-medium">{levelSpec.totalAreaM2} m²</span>
-            <span className="text-slate-300" aria-hidden="true">·</span>
-            <span className="text-slate-500 font-medium">±5%</span>
+        {/* Portrait Top HUD */}
+        {!showLandscapeSidebar && gameState !== 'TITLE_MENU' && (
+          <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 pointer-events-none">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl shadow-xs text-xs font-mono tabular-nums text-slate-800">
+              <span className="font-extrabold text-blue-700">
+                {levelSpec.targets.length} {t('Eşit Parça')}
+              </span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="text-slate-600 font-medium">{levelSpec.totalAreaM2} m²</span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="text-slate-500 font-medium">±5%</span>
+            </div>
+
+            <div
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/85 backdrop-blur-xs border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums pointer-events-none shrink-0"
+              aria-label={`${t('Can')}: ${lives}`}
+            >
+              <i
+                className={`fas fa-heart text-[11px] ${lives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
+                aria-hidden="true"
+              ></i>
+              <strong className={lives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
+                ×{lives}
+              </strong>
+            </div>
           </div>
+        )}
 
-          {/* Lives Counter (matches Terrain Runner style) */}
+        {/* Transient Action Notice Toast */}
+        {gameState === 'PLAYING' && notice && (
           <div
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/85 backdrop-blur-xs border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums pointer-events-none shrink-0"
-            aria-label={`${t('Can')}: ${lives}`}
+            className={`absolute left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 bg-slate-900/90 text-white text-[11px] font-bold rounded-full shadow-md whitespace-nowrap pointer-events-none animate-in fade-in duration-150 ${
+              showLandscapeSidebar ? 'top-2.5' : 'top-12'
+            }`}
           >
-            <i
-              className={`fas fa-heart text-[11px] ${lives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
-              aria-hidden="true"
-            ></i>
-            <strong className={lives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
-              ×{lives}
-            </strong>
+            {notice}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Transient Action Notice Toast */}
-      {gameState === 'PLAYING' && notice && (
-        <div className="absolute top-12 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 bg-slate-900/90 text-white text-[11px] font-bold rounded-full shadow-md whitespace-nowrap pointer-events-none animate-in fade-in duration-150">
-          {notice}
-        </div>
-      )}
+        {/* Portrait Bottom Action Bar */}
+        {!showLandscapeSidebar && gameState === 'PLAYING' && (
+          <div className="absolute bottom-3 left-0 right-0 px-3 flex items-center justify-between gap-2 pointer-events-none">
+            <div className="flex items-center gap-1.5 pointer-events-auto">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={cutsCount === 0}
+                className="px-3 py-2 rounded-xl bg-white/95 border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-bold shadow-xs transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <i className="fas fa-rotate-left mr-1.5 text-[10px]" aria-hidden="true"></i>
+                {t('Geri Al')}
+              </button>
+              <button
+                type="button"
+                onClick={handleClear}
+                disabled={cutsCount === 0}
+                className="px-3 py-2 rounded-xl bg-white/95 border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-bold shadow-xs transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <i className="fas fa-eraser mr-1.5 text-[10px]" aria-hidden="true"></i>
+                {t('Temizle')}
+              </button>
+            </div>
 
-      {/* Bottom Action Bar while playing */}
-      {gameState === 'PLAYING' && (
-        <div className="absolute bottom-3 left-0 right-0 px-3 flex items-center justify-between gap-2 pointer-events-none">
-          <div className="flex items-center gap-1.5 pointer-events-auto">
-            <button
-              type="button"
-              onClick={handleUndo}
-              disabled={cutsCount === 0}
-              className="px-3 py-2 rounded-xl bg-white/95 border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-bold shadow-xs transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <i className="fas fa-rotate-left mr-1.5 text-[10px]" aria-hidden="true"></i>
-              {t('Geri Al')}
-            </button>
-            <button
-              type="button"
-              onClick={handleClear}
-              disabled={cutsCount === 0}
-              className="px-3 py-2 rounded-xl bg-white/95 border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-bold shadow-xs transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <i className="fas fa-eraser mr-1.5 text-[10px]" aria-hidden="true"></i>
-              {t('Temizle')}
-            </button>
+            <div className="pointer-events-auto">
+              <button
+                type="button"
+                onClick={handleConfirmSplit}
+                disabled={cutsCount === 0}
+                className={`px-4 py-2 rounded-xl text-[11px] font-black shadow-xs transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 active:scale-[0.98] ${
+                  pieceCount === levelSpec.targets.length
+                    ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-500/25 shadow-md'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed'
+                }`}
+              >
+                <i className="fas fa-check text-[10px]" aria-hidden="true"></i>
+                {t('Onayla')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Portrait Round Pass Bottom Sheet */}
+        {!showLandscapeSidebar && gameState === 'ROUND_PASS' && evalResult && (
+          <div className="absolute bottom-3 left-3 right-3 z-30 bg-white border border-emerald-200 rounded-2xl shadow-xl px-4 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <i className="fas fa-check-circle text-emerald-600 text-xs shrink-0" aria-hidden="true"></i>
+                  <span className="text-xs font-bold text-slate-900 truncate">
+                    {evalResult.maxDev <= 1.0
+                      ? t('Kusursuz Bölme!')
+                      : evalResult.maxDev <= 2.5
+                        ? t('Harika İsabet!')
+                        : t('Parsel Bölündü!')}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5 truncate">
+                  <span>
+                    {t('Sapma')}: <strong className="text-emerald-700">±{evalResult.maxDev.toFixed(1)}%</strong>
+                  </span>
+                  <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                  <span className="text-slate-900 font-bold">
+                    +{evalResult.points}
+                  </span>
+                  {evalResult.earnedLife && (
+                    <>
+                      <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                      <span className="text-rose-600 font-bold inline-flex items-center gap-1">
+                        <i className="fas fa-heart text-[9px]" aria-hidden="true"></i>
+                        {t('+1 Can')}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={goNextLevel}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shrink-0"
+              >
+                {t('Sonraki Seviye')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Portrait Round Fail Bottom Sheet */}
+        {!showLandscapeSidebar && gameState === 'ROUND_FAIL' && evalResult && (
+          <div className="absolute bottom-3 left-3 right-3 z-30 bg-white border border-rose-200 rounded-2xl shadow-xl px-4 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <i className="fas fa-circle-xmark text-rose-600 text-xs shrink-0" aria-hidden="true"></i>
+                  <span className="text-xs font-bold text-slate-900 truncate">
+                    {evalResult.reason || t('Sapma toleransı aşıldı')}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5 truncate">
+                  <span>
+                    {t('Sapma')}: <strong className="text-rose-600">±{evalResult.maxDev.toFixed(1)}%</strong>
+                  </span>
+                  <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                  <span>
+                    {t('Limit')}: <strong>±{levelSpec.tolerance.toFixed(1)}%</strong>
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={retryCurrentLevel}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shrink-0"
+              >
+                {t('Tekrar Dene')}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Landscape Side Control Workbench */}
+      {showLandscapeSidebar && (
+        <aside className="w-[196px] sm:w-[216px] shrink-0 h-full bg-white border-l border-slate-200 p-2.5 flex flex-col justify-between gap-2 overflow-y-auto z-10">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-extrabold text-blue-700 font-mono tabular-nums">
+                {levelSpec.targets.length} {t('Eşit Parça')}
+              </span>
+              <span
+                className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 border border-slate-200/90 rounded-lg text-[11px] font-mono tabular-nums shrink-0"
+                aria-label={`${t('Can')}: ${lives}`}
+              >
+                <i
+                  className={`fas fa-heart text-[10px] ${lives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
+                  aria-hidden="true"
+                ></i>
+                <strong className={lives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
+                  ×{lives}
+                </strong>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono tabular-nums">
+              <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2 py-1.5">
+                <span className="block text-[9px] uppercase tracking-wider text-slate-400 font-sans font-bold">
+                  {t('Alan')}
+                </span>
+                <strong className="text-slate-800">{levelSpec.totalAreaM2} m²</strong>
+              </div>
+              <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2 py-1.5">
+                <span className="block text-[9px] uppercase tracking-wider text-slate-400 font-sans font-bold">
+                  {t('Limit')}
+                </span>
+                <strong className="text-slate-800">±{levelSpec.tolerance.toFixed(0)}%</strong>
+              </div>
+            </div>
+
+            {gameState === 'PLAYING' && (
+              <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2 py-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-600">
+                <span>
+                  {t('Seviye')}: <strong className="text-slate-900">{level}</strong>
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span>
+                  <strong className={pieceCount === levelSpec.targets.length ? 'text-blue-700' : 'text-slate-900'}>
+                    {pieceCount}
+                  </strong>
+                  /{levelSpec.targets.length}
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="pointer-events-auto">
-            <button
-              type="button"
-              onClick={handleConfirmSplit}
-              disabled={cutsCount === 0}
-              className={`px-4 py-2 rounded-xl text-[11px] font-black shadow-xs transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 active:scale-[0.98] ${
-                pieceCount === levelSpec.targets.length
-                  ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-500/25 shadow-md'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed'
-              }`}
-            >
-              <i className="fas fa-check text-[10px]" aria-hidden="true"></i>
-              {t('Onayla')}
-            </button>
-          </div>
-        </div>
-      )}
+          {gameState === 'PLAYING' && (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={handleConfirmSplit}
+                disabled={cutsCount === 0}
+                className={`w-full py-2.5 px-3 rounded-xl text-xs font-black shadow-xs transition-all whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.98] ${
+                  pieceCount === levelSpec.targets.length
+                    ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-500/25 shadow-md'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed'
+                }`}
+              >
+                <i className="fas fa-check text-[10px]" aria-hidden="true"></i>
+                {t('Onayla')}
+              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={cutsCount === 0}
+                  className="py-2 px-2 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <i className="fas fa-rotate-left mr-1 text-[10px]" aria-hidden="true"></i>
+                  {t('Geri Al')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  disabled={cutsCount === 0}
+                  className="py-2 px-2 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <i className="fas fa-eraser mr-1 text-[10px]" aria-hidden="true"></i>
+                  {t('Temizle')}
+                </button>
+              </div>
+            </div>
+          )}
 
-      {/* Round Pass Bottom Sheet */}
-      {gameState === 'ROUND_PASS' && evalResult && (
-        <div className="absolute bottom-3 left-3 right-3 z-30 bg-white border border-emerald-200 rounded-2xl shadow-xl px-4 py-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
+          {gameState === 'ROUND_PASS' && evalResult && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 space-y-2">
               <div className="flex items-center gap-1.5">
                 <i className="fas fa-check-circle text-emerald-600 text-xs shrink-0" aria-hidden="true"></i>
-                <span className="text-xs font-bold text-slate-900 truncate">
+                <span className="text-xs font-bold text-slate-900 leading-tight">
                   {evalResult.maxDev <= 1.0
                     ? t('Kusursuz Bölme!')
                     : evalResult.maxDev <= 2.5
@@ -1459,66 +1681,50 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = 
                       : t('Parsel Bölündü!')}
                 </span>
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5 truncate">
+              <div className="text-[11px] font-mono tabular-nums text-slate-600 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <span>
                   {t('Sapma')}: <strong className="text-emerald-700">±{evalResult.maxDev.toFixed(1)}%</strong>
                 </span>
-                <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                <span className="text-slate-900 font-bold">
-                  +{evalResult.points}
-                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <strong className="text-slate-900">+{evalResult.points}</strong>
                 {evalResult.earnedLife && (
-                  <>
-                    <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                    <span className="text-rose-600 font-bold inline-flex items-center gap-1">
-                      <i className="fas fa-heart text-[9px]" aria-hidden="true"></i>
-                      {t('+1 Can')}
-                    </span>
-                  </>
+                  <span className="text-rose-600 font-bold inline-flex items-center gap-1">
+                    <i className="fas fa-heart text-[9px]" aria-hidden="true"></i>
+                    {t('+1 Can')}
+                  </span>
                 )}
               </div>
+              <button
+                type="button"
+                onClick={goNextLevel}
+                className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
+              >
+                {t('Sonraki Seviye')}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={goNextLevel}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shrink-0"
-            >
-              {t('Sonraki Seviye')}
-            </button>
-          </div>
-        </div>
-      )}
+          )}
 
-      {/* Round Fail Bottom Sheet */}
-      {gameState === 'ROUND_FAIL' && evalResult && (
-        <div className="absolute bottom-3 left-3 right-3 z-30 bg-white border border-rose-200 rounded-2xl shadow-xl px-4 py-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
+          {gameState === 'ROUND_FAIL' && evalResult && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 space-y-2">
               <div className="flex items-center gap-1.5">
                 <i className="fas fa-circle-xmark text-rose-600 text-xs shrink-0" aria-hidden="true"></i>
-                <span className="text-xs font-bold text-slate-900 truncate">
+                <span className="text-xs font-bold text-slate-900 leading-tight">
                   {evalResult.reason || t('Sapma toleransı aşıldı')}
                 </span>
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5 truncate">
-                <span>
-                  {t('Sapma')}: <strong className="text-rose-600">±{evalResult.maxDev.toFixed(1)}%</strong>
-                </span>
-                <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                <span>
-                  {t('Limit')}: <strong>±{levelSpec.tolerance.toFixed(1)}%</strong>
-                </span>
+              <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                {t('Sapma')}: <strong className="text-rose-600">±{evalResult.maxDev.toFixed(1)}%</strong>
               </div>
+              <button
+                type="button"
+                onClick={retryCurrentLevel}
+                className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
+              >
+                {t('Tekrar Dene')}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={retryCurrentLevel}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer shrink-0"
-            >
-              {t('Tekrar Dene')}
-            </button>
-          </div>
-        </div>
+          )}
+        </aside>
       )}
 
       {/* Title Overlay */}

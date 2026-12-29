@@ -72,10 +72,15 @@ interface Props {
 
 const DEFAULT_LOGICAL_W = 420;
 const LOGICAL_H = 420;
+const LANDSCAPE_VISIBLE_H = 280;
+const LANDSCAPE_CAMERA_TOP_Y = 115;
 const BASE_GROUND_Y = 302;
-const POLE_X = 64;
+const DEFAULT_POLE_X = 88;
 const POLE_HEIGHT = 42;
 const POLE_HALF_W = 4.5;
+
+const computePoleX = (logicalW: number): number =>
+  Math.round(Math.max(88, Math.min(180, logicalW * 0.22)));
 
 const PX_PER_METER = 18;
 const TIER_MEDIUM_SCORE = 250;
@@ -165,6 +170,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const distanceTextRef = useRef<HTMLElement | null>(null);
   const logicalWRef = useRef<number>(DEFAULT_LOGICAL_W);
+  const poleXRef = useRef<number>(DEFAULT_POLE_X);
 
   const gameStateRef = useRef<GameState>('TITLE_MENU');
   const highScoreRef = useRef<number>(highScore);
@@ -719,10 +725,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     simRef.current.invulnerableTimer = 0;
     simRef.current.noticeTimer = 0;
     simRef.current.floatingPenalty = null;
+    const previewPoleX = poleXRef.current;
     simRef.current.features = [
-      { kind: 'ridge', impactType: 'penalty', x: 118, width: 34, height: 20, plateauRatio: 0, label: 'Küçük Tepe' },
-      { kind: 'creek', impactType: 'penalty', x: 196, width: 48, height: 36, plateauRatio: 0, label: 'Küçük Dere' },
-      { kind: 'manhole', impactType: 'life', x: 288, width: 48, height: 74, plateauRatio: 0, label: 'Açık Rögar' },
+      { kind: 'ridge', impactType: 'penalty', x: previewPoleX + 64, width: 34, height: 20, plateauRatio: 0, label: 'Küçük Tepe' },
+      { kind: 'creek', impactType: 'penalty', x: previewPoleX + 148, width: 48, height: 36, plateauRatio: 0, label: 'Küçük Dere' },
+      { kind: 'manhole', impactType: 'life', x: previewPoleX + 244, width: 48, height: 74, plateauRatio: 0, label: 'Açık Rögar' },
     ];
   }, [isOpen, activeGame]);
 
@@ -771,6 +778,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     let cachedClientH = LOGICAL_H;
     let cachedLogicalW = DEFAULT_LOGICAL_W;
     let cachedScaleFactor = 1;
+    let cachedCameraTopY = 0;
+    let cachedCameraBottomY = LOGICAL_H;
 
     const syncCanvasMetrics = () => {
       const canvas = canvasRef.current;
@@ -778,12 +787,28 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const clientW = canvas.clientWidth || DEFAULT_LOGICAL_W;
       const clientH = canvas.clientHeight || LOGICAL_H;
-      const logicalW = Math.max(280, Math.round(LOGICAL_H * (clientW / clientH)));
+      const aspect = clientW / clientH;
+      // Smoothly zoom camera in landscape so terrain and obstacles stay large and legible
+      const landscapeBlend = Math.max(0, Math.min(1, (aspect - 1.2) / 0.6));
+      const visibleH = Math.round(LOGICAL_H - landscapeBlend * (LOGICAL_H - LANDSCAPE_VISIBLE_H));
+      const cameraTopY = Math.round(landscapeBlend * LANDSCAPE_CAMERA_TOP_Y);
+      const logicalW = Math.max(280, Math.round(visibleH * aspect));
+      const nextPoleX = computePoleX(logicalW);
+
       cachedClientW = clientW;
       cachedClientH = clientH;
       cachedLogicalW = logicalW;
+      cachedCameraTopY = cameraTopY;
+      cachedCameraBottomY = cameraTopY + visibleH;
       logicalWRef.current = logicalW;
-      cachedScaleFactor = (clientH / LOGICAL_H) * dpr;
+      poleXRef.current = nextPoleX;
+      cachedScaleFactor = (clientH / visibleH) * dpr;
+
+      if (gameStateRef.current === 'TITLE_MENU' && simRef.current.distancePx === 0 && simRef.current.features.length === 3) {
+        simRef.current.features[0].x = nextPoleX + 64;
+        simRef.current.features[1].x = nextPoleX + 148;
+        simRef.current.features[2].x = nextPoleX + 244;
+      }
 
       const targetW = Math.round(clientW * dpr);
       const targetH = Math.round(clientH * dpr);
@@ -1120,7 +1145,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const cardW = Math.ceil(Math.max(nameW, penW) + 12);
       const cardH = showName && isPenalty ? 25 : 15;
       const rawTopY = y - 6;
-      const cardTopY = snap(Math.min(LOGICAL_H - cardH - 3, rawTopY));
+      const cardTopY = snap(Math.min(cachedCameraBottomY - cardH - 3, rawTopY));
       const cardLeftX = snap(cx - cardW / 2);
       const centerX = snap(cx);
 
@@ -1934,6 +1959,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const logicalW = cachedLogicalW;
       ctx.save();
       ctx.scale(cachedScaleFactor, cachedScaleFactor);
+      ctx.translate(0, -cachedCameraTopY);
 
       const sim = simRef.current;
 
@@ -2087,8 +2113,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       void cachedClientW;
       void cachedClientH;
 
+      const poleX = poleXRef.current;
       const support = getSupportInfoAtX(
-        POLE_X,
+        poleX,
         sim.distancePx,
         sim.features,
         sim.poleY,
@@ -2107,7 +2134,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
       drawSurveyor(
         ctx,
-        POLE_X,
+        poleX,
         sim.poleY + bobY,
         tilt,
         support.groundY,
@@ -2188,7 +2215,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         const nextWorldMeters = Math.floor(sim.distancePx / PX_PER_METER);
         const nextScore = Math.max(0, nextWorldMeters - sim.penaltyPoints);
         sim.peakScore = Math.max(sim.peakScore, nextScore);
-        const poleBaseGroundY = getTerrainBaseY(sim.distancePx + POLE_X);
+        const poleX = poleXRef.current;
+        const poleBaseGroundY = getTerrainBaseY(sim.distancePx + poleX);
 
         if (nextScore !== sim.score) {
           sim.score = nextScore;
@@ -2247,7 +2275,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         }
 
         const support = getSupportInfoAtX(
-          POLE_X,
+          poleX,
           sim.distancePx,
           sim.features,
           sim.poleY,
@@ -2303,15 +2331,15 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         let hitReason: CrashReason = 'obstacle';
 
         if (sim.invulnerableTimer <= 0) {
-          const poleLeft = POLE_X - POLE_HALF_W + 1.5;
-          const poleRight = POLE_X + POLE_HALF_W - 1.5;
+          const poleLeft = poleX - POLE_HALF_W + 1.5;
+          const poleRight = poleX + POLE_HALF_W - 1.5;
           const poleFootY = sim.poleY - 2;
           const poleHeadY = sim.poleY - POLE_HEIGHT + 3;
 
           // 1. Falling into pit hazards (deeper drop feel for deep pits)
           if (support.groundY === null && sim.poleY >= poleBaseGroundY + 11) {
             for (const f of sim.features) {
-              if (POLE_X >= f.x && POLE_X <= f.x + f.width) {
+              if (poleX >= f.x && poleX <= f.x + f.width) {
                 if (f.kind === 'mud') {
                   hitImpact = 'penalty';
                   break;
@@ -2321,21 +2349,21 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     hitImpact = 'penalty';
                     break;
                   }
-                  if (sim.poleY >= poleBaseGroundY + 16 || POLE_X >= f.x + f.width - 10) {
+                  if (sim.poleY >= poleBaseGroundY + 16 || poleX >= f.x + f.width - 10) {
                     hitImpact = 'life';
                     hitReason = 'water';
                     break;
                   }
                 }
                 if (f.kind === 'manhole') {
-                  if (sim.poleY >= poleBaseGroundY + 18 || POLE_X >= f.x + f.width - 10) {
+                  if (sim.poleY >= poleBaseGroundY + 18 || poleX >= f.x + f.width - 10) {
                     hitImpact = 'life';
                     hitReason = 'manhole';
                     break;
                   }
                 }
                 if (f.kind === 'excavation') {
-                  if (sim.poleY >= poleBaseGroundY + 16 || POLE_X >= f.x + f.width - 10) {
+                  if (sim.poleY >= poleBaseGroundY + 16 || poleX >= f.x + f.width - 10) {
                     hitImpact = 'life';
                     hitReason = 'excavation';
                     break;
@@ -2354,7 +2382,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               if (f.kind === 'ridge') {
                 const sampleXs = [
                   Math.max(f.x, Math.min(f.x + f.width, poleLeft)),
-                  Math.max(f.x, Math.min(f.x + f.width, POLE_X)),
+                  Math.max(f.x, Math.min(f.x + f.width, poleX)),
                   Math.max(f.x, Math.min(f.x + f.width, poleRight)),
                 ];
                 for (const sx of sampleXs) {
@@ -2375,7 +2403,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 }
               } else if (f.kind === 'rock') {
                 const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                const tRatio = Math.max(0, Math.min(1, (POLE_X - f.x) / f.width));
+                const tRatio = Math.max(0, Math.min(1, (poleX - f.x) / f.width));
                 const surfaceY = localY - getTrapezoidHeightAtRatio(tRatio, f.height, 0.35) + 3;
                 if (poleFootY > surfaceY) {
                   hitImpact = 'penalty';
@@ -2396,7 +2424,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 }
               } else if (f.kind === 'bush') {
                 const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                const tRatio = Math.max(0, Math.min(1, (POLE_X - f.x) / f.width));
+                const tRatio = Math.max(0, Math.min(1, (poleX - f.x) / f.width));
                 const surfaceY = localY - getRidgeHeightAtRatio(tRatio, f.height, 0.3) + 3;
                 if (poleFootY > surfaceY) {
                   hitImpact = 'penalty';
@@ -2408,7 +2436,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   hitReason = 'transformer';
                 }
               } else if (f.kind === 'retaining_wall') {
-                const localY = getTerrainBaseY(sim.distancePx + POLE_X);
+                const localY = getTerrainBaseY(sim.distancePx + poleX);
                 const wallTopY = localY - f.height;
                 if (poleFootY > wallTopY + 7) {
                   hitImpact = 'life';
@@ -2459,7 +2487,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           }
           sim.floatingPenalty = {
             text: `-${PENALTY_DEDUCTION}`,
-            x: POLE_X + 6,
+            x: poleX + 6,
             y: Math.min(sim.poleY, poleBaseGroundY) - POLE_HEIGHT - 6,
             timer: 1.15,
           };
