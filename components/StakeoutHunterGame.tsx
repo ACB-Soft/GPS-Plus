@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../utils/LanguageContext';
 import safeStorage from '../utils/safeStorage';
+import { mapPointerToCanvasLocal } from '../utils/screenOrientation';
 
 type StakeoutGameState = 'TITLE_MENU' | 'PLAYING' | 'ROUND_PASS' | 'ROUND_FAIL' | 'GAME_OVER';
 type HintMode = 'azimuth_arrow_circle' | 'azimuth_arrow_no_circle' | 'offset' | 'bearing_angle';
@@ -52,6 +53,7 @@ export interface StakeoutGameStats {
 
 interface Props {
   onStatsChange?: (stats: StakeoutGameStats) => void;
+  isRotatedLandscape?: boolean;
 }
 
 const DEFAULT_LOGICAL_W = 420;
@@ -226,7 +228,7 @@ const playTone = (freq: number, durationMs: number, type: OscillatorType = 'sine
   }
 };
 
-const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange }) => {
+const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = false }) => {
   const { t, language } = useLanguage();
 
   const [gameState, setGameState] = useState<StakeoutGameState>('TITLE_MENU');
@@ -378,9 +380,8 @@ const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange }) => {
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = canvas.getBoundingClientRect();
-    const cssW = Math.max(280, rect.width || DEFAULT_LOGICAL_W);
-    const cssH = Math.max(380, rect.height || LOGICAL_H);
+    const cssW = Math.max(260, canvas.clientWidth || DEFAULT_LOGICAL_W);
+    const cssH = Math.max(200, canvas.clientHeight || LOGICAL_H);
     const scaleY = cssH / LOGICAL_H;
     const logicalW = cssW / scaleY;
     logicalWRef.current = logicalW;
@@ -798,11 +799,18 @@ const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange }) => {
     drawFrame();
     const handleResize = () => drawFrame();
     window.addEventListener('resize', handleResize);
+    const canvasEl = canvasRef.current;
+    let resizeObserver: ResizeObserver | null = null;
+    if (canvasEl && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => drawFrame());
+      resizeObserver.observe(canvasEl);
+    }
     return () => {
       window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [drawFrame, levelSpec, gameState]);
+  }, [drawFrame, levelSpec, gameState, isRotatedLandscape]);
 
   const initLevel = useCallback(
     (lvl: number) => {
@@ -853,11 +861,12 @@ const StakeoutHunterGame: React.FC<Props> = ({ onStatsChange }) => {
 
   const getPointerPos = (e: React.PointerEvent<HTMLCanvasElement>): Vec2 => {
     const canvas = canvasRef.current!;
-    const rect = canvas.getBoundingClientRect();
-    const scaleY = rect.height / LOGICAL_H;
+    const cssH = Math.max(200, canvas.clientHeight || LOGICAL_H);
+    const scaleY = cssH / LOGICAL_H;
+    const local = mapPointerToCanvasLocal(e.clientX, e.clientY, canvas, isRotatedLandscape);
     return {
-      x: (e.clientX - rect.left) / scaleY,
-      y: (e.clientY - rect.top) / scaleY,
+      x: local.x / scaleY,
+      y: local.y / scaleY,
     };
   };
 

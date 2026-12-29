@@ -84,12 +84,18 @@ function patchInfoPlist() {
   // App display name
   plist = setPlistString(plist, 'CFBundleDisplayName', 'GPS Plus');
 
-  // Lock iPhone and iPad to portrait orientation (consistent with Android)
+  // Allow landscape declarations in Info.plist solely for the games modal;
+  // AppDelegate.supportedInterfaceOrientationsFor enforces portrait everywhere else.
   plist = setPlistStringArray(plist, 'UISupportedInterfaceOrientations', [
     'UIInterfaceOrientationPortrait',
+    'UIInterfaceOrientationLandscapeLeft',
+    'UIInterfaceOrientationLandscapeRight',
   ]);
   plist = setPlistStringArray(plist, 'UISupportedInterfaceOrientations~ipad', [
     'UIInterfaceOrientationPortrait',
+    'UIInterfaceOrientationPortraitUpsideDown',
+    'UIInterfaceOrientationLandscapeLeft',
+    'UIInterfaceOrientationLandscapeRight',
   ]);
 
   // Mandatory Apple privacy usage descriptions
@@ -201,12 +207,60 @@ function patchInfoPlist() {
   console.log('Patched Info.plist (display name, portrait lock, privacy descriptions, encryption declaration, KML/KMZ document types)');
 }
 
+function patchAppDelegate() {
+  const appDelegatePath = path.join(iosAppDir, 'App', 'AppDelegate.swift');
+  assertExists(appDelegatePath);
+  let swift = fs.readFileSync(appDelegatePath, 'utf8');
+
+  if (!swift.includes('static var allowLandscape')) {
+    const classAnchor = /(class\s+AppDelegate:\s*UIResponder,\s*UIApplicationDelegate\s*\{)/;
+    if (!classAnchor.test(swift)) {
+      throw new Error('Could not find AppDelegate class declaration in AppDelegate.swift');
+    }
+    swift = swift.replace(
+      classAnchor,
+      `$1\n    static var allowLandscape = false\n\n    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {\n        return AppDelegate.allowLandscape ? .landscape : .portrait\n    }\n`
+    );
+    fs.writeFileSync(appDelegatePath, swift, 'utf8');
+    console.log('Patched AppDelegate.swift (portrait default, landscape only for games modal)');
+  }
+}
+
 function patchSceneDelegate() {
   const sceneDelegatePath = path.join(iosAppDir, 'App', 'SceneDelegate.swift');
   assertExists(sceneDelegatePath);
 
   const swift = `import UIKit
+import WebKit
 import Capacitor
+
+private final class OrientationMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var window: UIWindow?
+
+    init(window: UIWindow?) {
+        self.window = window
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let mode = message.body as? String else { return }
+        let useLandscape = (mode == "landscape")
+        AppDelegate.allowLandscape = useLandscape
+
+        DispatchQueue.main.async {
+            let mask: UIInterfaceOrientationMask = useLandscape ? .landscapeRight : .portrait
+            if #available(iOS 16.0, *) {
+                self.window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                if let windowScene = self.window?.windowScene {
+                    windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+                }
+            } else {
+                let target = useLandscape ? UIInterfaceOrientation.landscapeRight.rawValue : UIInterfaceOrientation.portrait.rawValue
+                UIDevice.current.setValue(target, forKey: "orientation")
+                UIViewController.attemptRotationToDeviceOrientation()
+            }
+        }
+    }
+}
 
 private final class NativeFileBridge {
     static let shared = NativeFileBridge()
@@ -284,6 +338,29 @@ private final class NativeFileBridge {
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var orientationHandler: OrientationMessageHandler?
+    private var orientationRegistered = false
+    private var orientationRetryCount = 0
+
+    private func registerOrientationBridgeIfReady() {
+        guard !orientationRegistered else { return }
+        guard let capVC = window?.rootViewController as? CAPBridgeViewController,
+              let webView = capVC.bridge?.webView else {
+            guard orientationRetryCount < 30 else { return }
+            orientationRetryCount += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.registerOrientationBridgeIfReady()
+            }
+            return
+        }
+
+        let handler = OrientationMessageHandler(window: window)
+        self.orientationHandler = handler
+        let controller = webView.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: "gpsplusOrientation")
+        controller.add(handler, name: "gpsplusOrientation")
+        orientationRegistered = true
+    }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -291,6 +368,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.rootViewController = CAPBridgeViewController()
         window?.makeKeyAndVisible()
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+
+        registerOrientationBridgeIfReady()
 
         if let urlContext = connectionOptions.urlContexts.first {
             NativeFileBridge.shared.handle(url: urlContext.url, viewController: window?.rootViewController)
@@ -311,7 +390,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 `;
 
   fs.writeFileSync(sceneDelegatePath, swift, 'utf8');
-  console.log('Patched SceneDelegate.swift (KML/KMZ open-in bridge)');
+  console.log('Patched SceneDelegate.swift (KML/KMZ open-in bridge + game-only orientation bridge)');
 }
 
 function patchPbxproj() {
@@ -381,5 +460,6 @@ function patchPbxproj() {
 }
 
 patchInfoPlist();
+patchAppDelegate();
 patchSceneDelegate();
 patchPbxproj();

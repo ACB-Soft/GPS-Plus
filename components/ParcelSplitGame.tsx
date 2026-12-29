@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../utils/LanguageContext';
 import safeStorage from '../utils/safeStorage';
+import { mapPointerToCanvasLocal } from '../utils/screenOrientation';
 
 type SplitGameState = 'TITLE_MENU' | 'PLAYING' | 'ROUND_PASS' | 'ROUND_FAIL' | 'GAME_OVER';
 
@@ -52,6 +53,7 @@ export interface ParcelGameStats {
 
 interface Props {
   onStatsChange?: (stats: ParcelGameStats) => void;
+  isRotatedLandscape?: boolean;
 }
 
 const DEFAULT_LOGICAL_W = 420;
@@ -671,7 +673,7 @@ const formatRatio = (targets: number[]): string =>
 
 const formatPercent = (v: number): string => `${v.toFixed(1)}%`;
 
-const ParcelSplitGame: React.FC<Props> = ({ onStatsChange }) => {
+const ParcelSplitGame: React.FC<Props> = ({ onStatsChange, isRotatedLandscape = false }) => {
   const { t } = useLanguage();
 
   const [gameState, setGameState] = useState<SplitGameState>('TITLE_MENU');
@@ -762,9 +764,8 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange }) => {
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = canvas.getBoundingClientRect();
-    const cssW = Math.max(280, rect.width || DEFAULT_LOGICAL_W);
-    const cssH = Math.max(380, rect.height || LOGICAL_H);
+    const cssW = Math.max(260, canvas.clientWidth || DEFAULT_LOGICAL_W);
+    const cssH = Math.max(200, canvas.clientHeight || LOGICAL_H);
     const scaleY = cssH / LOGICAL_H;
     const logicalW = cssW / scaleY;
     logicalWRef.current = logicalW;
@@ -1033,8 +1034,17 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange }) => {
     drawFrame();
     const handleResize = () => drawFrame();
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [drawFrame, levelSpec, gameState]);
+    const canvasEl = canvasRef.current;
+    let resizeObserver: ResizeObserver | null = null;
+    if (canvasEl && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => drawFrame());
+      resizeObserver.observe(canvasEl);
+    }
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
+    };
+  }, [drawFrame, levelSpec, gameState, isRotatedLandscape]);
 
   // Initial stats emit
   useEffect(() => {
@@ -1133,11 +1143,12 @@ const ParcelSplitGame: React.FC<Props> = ({ onStatsChange }) => {
 
   const getPointerPos = (e: React.PointerEvent<HTMLCanvasElement>): Vec2 => {
     const canvas = canvasRef.current!;
-    const rect = canvas.getBoundingClientRect();
-    const scaleY = rect.height / LOGICAL_H;
+    const cssH = Math.max(200, canvas.clientHeight || LOGICAL_H);
+    const scaleY = cssH / LOGICAL_H;
+    const local = mapPointerToCanvasLocal(e.clientX, e.clientY, canvas, isRotatedLandscape);
     return {
-      x: (e.clientX - rect.left) / scaleY,
-      y: (e.clientY - rect.top) / scaleY,
+      x: local.x / scaleY,
+      y: local.y / scaleY,
     };
   };
 

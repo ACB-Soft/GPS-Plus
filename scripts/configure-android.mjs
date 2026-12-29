@@ -238,6 +238,7 @@ function patchMainActivity() {
 
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
@@ -245,6 +246,7 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.View;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
@@ -298,6 +300,11 @@ public class MainActivity extends BridgeActivity {
                     .build();
             });
             ViewCompat.requestApplyInsets(contentView);
+        }
+
+        // Attach orientation bridge so only the games modal can request landscape
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().addJavascriptInterface(new OrientationBridge(), "AndroidOrientation");
         }
 
         // Route hardware/gesture Back button through WebView history (matches PWA popstate navigation)
@@ -453,6 +460,22 @@ public class MainActivity extends BridgeActivity {
                 out.write(buffer, 0, read);
             }
             return out.toByteArray();
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        super.onDestroy();
+    }
+
+    private final class OrientationBridge {
+        @JavascriptInterface
+        public void setOrientation(String mode) {
+            final int target = "landscape".equalsIgnoreCase(mode)
+                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            runOnUiThread(() -> setRequestedOrientation(target));
         }
     }
 

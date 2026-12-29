@@ -4,6 +4,13 @@ import { useLanguage } from '../utils/LanguageContext';
 import safeStorage from '../utils/safeStorage';
 import ParcelSplitGame, { ParcelGameStats } from './ParcelSplitGame';
 import StakeoutHunterGame, { StakeoutGameStats } from './StakeoutHunterGame';
+import {
+  isMobileOrTouchViewport,
+  isNativeOrientationBridgeAvailable,
+  lockGameLandscape,
+  restoreAppPortrait,
+  supportsPwaOrientationLock,
+} from '../utils/screenOrientation';
 
 type ActiveGame = 'hub' | 'runner' | 'split' | 'stakeout';
 type GameState = 'TITLE_MENU' | 'PLAYING' | 'GAME_OVER';
@@ -153,6 +160,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   });
   const [isNewRecord, setIsNewRecord] = useState(false);
   const [crashReason, setCrashReason] = useState<CrashReason>('obstacle');
+  const [isForceRotated, setIsForceRotated] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const distanceTextRef = useRef<HTMLElement | null>(null);
@@ -616,6 +624,70 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     if (isOpen) {
       setActiveGame('hub');
     }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setIsForceRotated(false);
+      return;
+    }
+    lockGameLandscape();
+
+    let fallbackTimer: number | null = null;
+    const isPortraitNow = () =>
+      window.matchMedia?.('(orientation: portrait)')?.matches ??
+      window.innerHeight > window.innerWidth;
+
+    const evaluateRotation = (immediate = false) => {
+      if (isNativeOrientationBridgeAvailable() || !isMobileOrTouchViewport()) {
+        setIsForceRotated(false);
+        return;
+      }
+      if (!isPortraitNow()) {
+        if (fallbackTimer !== null) {
+          window.clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        setIsForceRotated(false);
+        return;
+      }
+      if (immediate || !supportsPwaOrientationLock()) {
+        setIsForceRotated(true);
+        return;
+      }
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+      }
+      fallbackTimer = window.setTimeout(() => {
+        fallbackTimer = null;
+        if (isPortraitNow()) {
+          setIsForceRotated(true);
+        }
+      }, 220);
+    };
+
+    evaluateRotation(false);
+
+    const handleChange = () => evaluateRotation(true);
+    const mq = window.matchMedia?.('(orientation: portrait)');
+    window.addEventListener('resize', handleChange);
+    window.addEventListener('orientationchange', handleChange);
+    document.addEventListener('fullscreenchange', handleChange);
+    document.addEventListener('webkitfullscreenchange', handleChange as EventListener);
+    mq?.addEventListener?.('change', handleChange);
+
+    return () => {
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+      }
+      window.removeEventListener('resize', handleChange);
+      window.removeEventListener('orientationchange', handleChange);
+      document.removeEventListener('fullscreenchange', handleChange);
+      document.removeEventListener('webkitfullscreenchange', handleChange as EventListener);
+      mq?.removeEventListener?.('change', handleChange);
+      setIsForceRotated(false);
+      restoreAppPortrait();
+    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -2468,8 +2540,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[120] flex items-center justify-center p-4 animate-in fade-in duration-200 ${
-        activeGame === 'hub' ? 'bg-slate-900/60 backdrop-blur-sm' : 'bg-slate-900/75'
+      className={`fixed inset-0 z-[120] animate-in fade-in duration-200 ${
+        isForceRotated
+          ? 'bg-slate-800'
+          : `flex items-center justify-center p-4 landscape:p-1.5 ${
+              activeGame === 'hub' ? 'bg-slate-900/60 backdrop-blur-sm' : 'bg-slate-900/75'
+            }`
       }`}
       role="dialog"
       aria-modal="true"
@@ -2483,9 +2559,21 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               : t('Aplikasyon Avcısı')
       }
     >
-      <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden select-none">
+      <div
+        className={`bg-white overflow-hidden select-none ${
+          isForceRotated
+            ? 'fixed top-1/2 left-1/2 w-[100dvh] h-[100dvw] -translate-x-1/2 -translate-y-1/2 rotate-90 rounded-none border-0 shadow-none flex flex-col pt-[max(0px,env(safe-area-inset-right))] pb-[max(0px,env(safe-area-inset-left))]'
+            : 'w-full max-w-md landscape:max-w-4xl landscape:h-[calc(100dvh-12px)] landscape:flex landscape:flex-col rounded-3xl landscape:rounded-2xl shadow-2xl border border-slate-200'
+        }`}
+      >
         {/* Fixed-height Top HUD Header */}
-        <div className="px-3.5 sm:px-4 py-3 bg-slate-800 text-white flex items-center justify-between gap-2 min-h-[64px]">
+        <div
+          className={`bg-slate-800 text-white flex items-center justify-between gap-2 shrink-0 ${
+            isForceRotated
+              ? 'py-1.5 min-h-[48px] pl-[max(0.875rem,env(safe-area-inset-top))] pr-[max(0.875rem,env(safe-area-inset-bottom))]'
+              : 'px-3.5 sm:px-4 py-3 landscape:py-1.5 min-h-[64px] landscape:min-h-[48px]'
+          }`}
+        >
           {activeGame === 'hub' ? (
             <div className="min-w-0 flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-slate-700/80 text-slate-100 flex items-center justify-center shrink-0">
@@ -2566,12 +2654,18 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
         {/* Viewport: Fixed height shared across Hub and both games */}
         <div
-          className={`relative w-full h-[460px] sm:h-[510px] max-h-[82dvh] overflow-hidden ${
-            activeGame === 'hub' ? 'bg-slate-50' : 'bg-slate-100 touch-none'
-          }`}
+          className={`relative w-full overflow-hidden ${
+            isForceRotated
+              ? 'flex-1 h-auto max-h-none pl-[env(safe-area-inset-top)] pr-[env(safe-area-inset-bottom)]'
+              : 'h-[460px] sm:h-[510px] max-h-[82dvh] landscape:flex-1 landscape:h-auto landscape:max-h-none'
+          } ${activeGame === 'hub' ? 'bg-slate-50' : 'bg-slate-100 touch-none'}`}
         >
           {activeGame === 'hub' ? (
-            <div className="relative w-full h-full flex flex-col justify-center px-4 sm:px-5 py-4 sm:py-5">
+            <div
+              className={`relative w-full h-full flex flex-col justify-center px-4 sm:px-5 ${
+                isForceRotated ? 'py-3' : 'py-4 sm:py-5 landscape:py-3'
+              }`}
+            >
               {/* Subtle topographic survey-sheet background artwork */}
               <svg
                 viewBox="0 0 448 510"
@@ -2603,12 +2697,25 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 </g>
               </svg>
 
-              {/* Three balanced stacked horizontal cards */}
-              <div className="relative z-10 flex flex-col gap-3 sm:gap-3.5">
+              {/* Three balanced stacked horizontal cards (3-column grid in landscape) */}
+              <div
+                className={`relative z-10 ${
+                  isForceRotated
+                    ? 'grid grid-cols-3 gap-3'
+                    : 'flex flex-col gap-3 sm:gap-3.5 landscape:grid landscape:grid-cols-3 landscape:gap-3'
+                }`}
+              >
                 <button
                   type="button"
-                  onClick={() => setActiveGame('runner')}
-                  className="group w-full min-h-[112px] sm:min-h-[124px] p-3.5 sm:p-4 bg-white hover:bg-white border border-slate-200/90 hover:border-blue-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  onClick={() => {
+                    lockGameLandscape();
+                    setActiveGame('runner');
+                  }}
+                  className={`group w-full p-3.5 sm:p-4 bg-white hover:bg-white border border-slate-200/90 hover:border-blue-300 rounded-2xl shadow-sm hover:shadow-md flex items-center transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    isForceRotated
+                      ? 'min-h-[168px] flex-col justify-center gap-2.5 text-center'
+                      : 'min-h-[112px] sm:min-h-[124px] landscape:min-h-[180px] landscape:flex-col landscape:justify-center gap-3.5 landscape:gap-2.5 text-left landscape:text-center'
+                  }`}
                 >
                   {/* Bespoke Terrain Runner SVG emblem: Running surveyor with GNSS rover */}
                   <div className="w-[74px] h-[74px] sm:w-[82px] sm:h-[82px] rounded-xl bg-gradient-to-br from-sky-50 via-blue-50/60 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-blue-200">
@@ -2780,15 +2887,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   </div>
 
                   <i
-                    className="fas fa-chevron-right text-xs text-slate-400 group-hover:text-blue-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5"
+                    className={`fas fa-chevron-right text-xs text-slate-400 group-hover:text-blue-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5 ${
+                      isForceRotated ? 'hidden' : 'landscape:hidden'
+                    }`}
                     aria-hidden="true"
                   ></i>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setActiveGame('split')}
-                  className="group w-full min-h-[112px] sm:min-h-[124px] p-3.5 sm:p-4 bg-white hover:bg-white border border-slate-200/90 hover:border-emerald-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  onClick={() => {
+                    lockGameLandscape();
+                    setActiveGame('split');
+                  }}
+                  className={`group w-full p-3.5 sm:p-4 bg-white hover:bg-white border border-slate-200/90 hover:border-emerald-300 rounded-2xl shadow-sm hover:shadow-md flex items-center transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                    isForceRotated
+                      ? 'min-h-[168px] flex-col justify-center gap-2.5 text-center'
+                      : 'min-h-[112px] sm:min-h-[124px] landscape:min-h-[180px] landscape:flex-col landscape:justify-center gap-3.5 landscape:gap-2.5 text-left landscape:text-center'
+                  }`}
                 >
                   {/* Bespoke Parcel Split SVG emblem */}
                   <div className="w-[74px] h-[74px] sm:w-[82px] sm:h-[82px] rounded-xl bg-gradient-to-br from-emerald-50 via-teal-50/50 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-emerald-200">
@@ -2834,15 +2950,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   </div>
 
                   <i
-                    className="fas fa-chevron-right text-xs text-slate-400 group-hover:text-emerald-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5"
+                    className={`fas fa-chevron-right text-xs text-slate-400 group-hover:text-emerald-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5 ${
+                      isForceRotated ? 'hidden' : 'landscape:hidden'
+                    }`}
                     aria-hidden="true"
                   ></i>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setActiveGame('stakeout')}
-                  className="group w-full min-h-[112px] sm:min-h-[124px] p-3.5 sm:p-4 bg-white hover:bg-white border border-slate-200/90 hover:border-amber-300 rounded-2xl shadow-sm hover:shadow-md flex items-center gap-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                  onClick={() => {
+                    lockGameLandscape();
+                    setActiveGame('stakeout');
+                  }}
+                  className={`group w-full p-3.5 sm:p-4 bg-white hover:bg-white border border-slate-200/90 hover:border-amber-300 rounded-2xl shadow-sm hover:shadow-md flex items-center transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+                    isForceRotated
+                      ? 'min-h-[168px] flex-col justify-center gap-2.5 text-center'
+                      : 'min-h-[112px] sm:min-h-[124px] landscape:min-h-[180px] landscape:flex-col landscape:justify-center gap-3.5 landscape:gap-2.5 text-left landscape:text-center'
+                  }`}
                 >
                   {/* Bespoke Stakeout Hunter SVG emblem: Trilateration circles & survey benchmark */}
                   <div className="w-[74px] h-[74px] sm:w-[82px] sm:h-[82px] rounded-xl bg-gradient-to-br from-amber-50 via-orange-50/50 to-slate-50 border border-slate-200/70 flex items-center justify-center shrink-0 overflow-hidden transition-colors duration-150 group-hover:border-amber-200">
@@ -2925,7 +3050,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   </div>
 
                   <i
-                    className="fas fa-chevron-right text-xs text-slate-400 group-hover:text-amber-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5"
+                    className={`fas fa-chevron-right text-xs text-slate-400 group-hover:text-amber-600 transition-transform duration-150 group-hover:translate-x-0.5 shrink-0 pr-0.5 ${
+                      isForceRotated ? 'hidden' : 'landscape:hidden'
+                    }`}
                     aria-hidden="true"
                   ></i>
                 </button>
@@ -3017,9 +3144,15 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               )}
             </>
           ) : activeGame === 'split' ? (
-            <ParcelSplitGame onStatsChange={setParcelStats} />
+            <ParcelSplitGame
+              onStatsChange={setParcelStats}
+              isRotatedLandscape={isForceRotated}
+            />
           ) : (
-            <StakeoutHunterGame onStatsChange={setStakeoutStats} />
+            <StakeoutHunterGame
+              onStatsChange={setStakeoutStats}
+              isRotatedLandscape={isForceRotated}
+            />
           )}
         </div>
       </div>

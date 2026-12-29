@@ -3,6 +3,7 @@ import { BRAND_NAME } from '../version';
 import { useLanguage } from '../utils/LanguageContext';
 import Modal from './Modal';
 import TopoContourGameModal from './TopoContourGameModal';
+import { lockGameLandscape } from '../utils/screenOrientation';
 
 interface Props {
   onStartCapture: () => void;
@@ -171,7 +172,10 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
         {/* Arazi Koşusu Mini Oyunu Butonu */}
         <button
           type="button"
-          onClick={() => setShowTopoGame(true)}
+          onClick={() => {
+            lockGameLandscape();
+            setShowTopoGame(true);
+          }}
           className="w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center shadow-xl border border-blue-200 text-slate-600 active:scale-90 transition-all hover:bg-blue-100 group cursor-pointer"
           title={t("Arazi Koşusu")}
           aria-label={t("Arazi Koşusu")}
