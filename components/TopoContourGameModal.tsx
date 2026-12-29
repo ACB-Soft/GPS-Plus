@@ -91,14 +91,16 @@ const ROLLING_START_WORLD_X = TIER_MEDIUM_SCORE * PX_PER_METER;
 
 const PENALTY_DEDUCTION = 25;
 
-// Responsive jump physics: crisp quick tap + brief hold for high/long jump
-const JUMP_INITIAL_VY = -425;
-const MAX_HOLD_TIME = 0.155;
-const HOLD_ASCENT_GRAVITY = 340;
-const APEX_ASCENT_GRAVITY = 1520;
-const RELEASE_ASCENT_GRAVITY = 1950;
-const HOLD_FALL_GRAVITY = 1260;
-const NORMAL_FALL_GRAVITY = 1820;
+// Responsive variable jump physics: crisp low tap + smooth long hold with controlled glide & fast drop on release
+const JUMP_INITIAL_VY = -415;
+const MAX_HOLD_TIME = 0.21;
+const HOLD_ASCENT_GRAVITY = 680;
+const APEX_ASCENT_GRAVITY = 1350;
+const RELEASE_ASCENT_GRAVITY = 2050;
+const HOLD_FALL_GRAVITY = 980;
+const NORMAL_FALL_GRAVITY = 1920;
+const COYOTE_TIME = 0.065;
+const JUMP_BUFFER_TIME = 0.13;
 
 const getAirPaceScale = (speed: number): number =>
   1 + Math.min(0.48, Math.max(0, (speed - 260) * 0.00145));
@@ -171,6 +173,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const distanceTextRef = useRef<HTMLElement | null>(null);
   const logicalWRef = useRef<number>(DEFAULT_LOGICAL_W);
   const poleXRef = useRef<number>(DEFAULT_POLE_X);
+  const activePointerIdRef = useRef<number | null>(null);
 
   const gameStateRef = useRef<GameState>('TITLE_MENU');
   const highScoreRef = useRef<number>(highScore);
@@ -185,6 +188,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     isHolding: false,
     holdTimer: 0,
     jumpBufferTimer: 0,
+    coyoteTimer: 0,
     distancePx: 0,
     penaltyPoints: 0,
     score: 0,
@@ -561,6 +565,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     sim.isHolding = false;
     sim.holdTimer = 0;
     sim.jumpBufferTimer = 0;
+    sim.coyoteTimer = 0;
+    activePointerIdRef.current = null;
     sim.distancePx = 0;
     sim.penaltyPoints = 0;
     sim.score = 0;
@@ -605,28 +611,46 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     setGameState('PLAYING');
   }, [spawnNextFeature]);
 
-  const startHoldJump = useCallback(() => {
-    if (gameStateRef.current === 'TITLE_MENU') {
-      resetAndStartGame();
+  const startHoldJump = useCallback(
+    (pointerId?: number) => {
+      if (gameStateRef.current === 'TITLE_MENU') {
+        resetAndStartGame();
+        return;
+      }
+      if (gameStateRef.current === 'GAME_OVER') {
+        return;
+      }
+
+      if (pointerId !== undefined) {
+        activePointerIdRef.current = pointerId;
+      }
+
+      const sim = simRef.current;
+      sim.isHolding = true;
+      if (sim.isGrounded || sim.coyoteTimer > 0) {
+        sim.isGrounded = false;
+        sim.coyoteTimer = 0;
+        sim.poleVy = JUMP_INITIAL_VY * getAirPaceScale(sim.speed);
+        sim.holdTimer = 0;
+        sim.jumpBufferTimer = 0;
+      } else {
+        sim.jumpBufferTimer = JUMP_BUFFER_TIME;
+      }
+    },
+    [resetAndStartGame]
+  );
+
+  const releaseHoldJump = useCallback((pointerId?: number) => {
+    if (
+      pointerId !== undefined &&
+      activePointerIdRef.current !== null &&
+      activePointerIdRef.current !== pointerId
+    ) {
       return;
     }
-    if (gameStateRef.current === 'GAME_OVER') {
-      return;
+    if (pointerId !== undefined && activePointerIdRef.current === pointerId) {
+      activePointerIdRef.current = null;
     }
-
-    const sim = simRef.current;
-    sim.isHolding = true;
-    if (sim.isGrounded) {
-      sim.isGrounded = false;
-      sim.poleVy = JUMP_INITIAL_VY * getAirPaceScale(sim.speed);
-      sim.holdTimer = 0;
-      sim.jumpBufferTimer = 0;
-    } else {
-      sim.jumpBufferTimer = 0.095;
-    }
-  }, [resetAndStartGame]);
-
-  const releaseHoldJump = useCallback(() => {
     simRef.current.isHolding = false;
   }, []);
 
@@ -759,11 +783,18 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       }
     };
 
+    const handleWindowBlur = () => {
+      activePointerIdRef.current = null;
+      simRef.current.isHolding = false;
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
     };
   }, [isOpen, activeGame, releaseHoldJump, resetAndStartGame, startHoldJump]);
 
@@ -2297,16 +2328,21 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         if (sim.isGrounded) {
           if (support.groundY === null || support.groundY > sim.poleY + 3) {
             sim.isGrounded = false;
+            sim.coyoteTimer = COYOTE_TIME;
             sim.poleVy = 0;
           } else {
             sim.poleY = support.groundY;
+            sim.coyoteTimer = 0;
           }
+        } else if (sim.coyoteTimer > 0) {
+          sim.coyoteTimer = Math.max(0, sim.coyoteTimer - dt);
         }
 
         if (!sim.isGrounded) {
           const airPaceScale = getAirPaceScale(sim.speed);
           const gravScale = airPaceScale * airPaceScale;
-          const maxHold = MAX_HOLD_TIME / airPaceScale;
+          // Keep long-press window responsive even at high speed instead of shrinking linearly
+          const maxHold = Math.max(0.145, MAX_HOLD_TIME / Math.pow(airPaceScale, 0.55));
 
           if (sim.poleVy < 0) {
             if (sim.isHolding && sim.holdTimer < maxHold) {
@@ -2328,6 +2364,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             sim.poleY = support.groundY;
             sim.poleVy = 0;
             sim.isGrounded = true;
+            sim.coyoteTimer = 0;
 
             if (sim.jumpBufferTimer > 0) {
               sim.isGrounded = false;
@@ -3108,12 +3145,18 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 ref={canvasRef}
                 onPointerDown={(e) => {
                   e.preventDefault();
-                  startHoldJump();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore browsers that disallow pointer capture
+                  }
+                  startHoldJump(e.pointerId);
                 }}
-                onPointerUp={releaseHoldJump}
-                onPointerCancel={releaseHoldJump}
-                onPointerLeave={releaseHoldJump}
-                className="w-full h-full block cursor-pointer touch-none"
+                onPointerUp={(e) => releaseHoldJump(e.pointerId)}
+                onPointerCancel={(e) => releaseHoldJump(e.pointerId)}
+                onLostPointerCapture={(e) => releaseHoldJump(e.pointerId)}
+                onContextMenu={(e) => e.preventDefault()}
+                className="w-full h-full block cursor-pointer touch-none select-none"
               />
 
               {/* Top-right Spare Lives HUD inside Game Viewport */}
