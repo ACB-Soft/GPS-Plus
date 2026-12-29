@@ -13,7 +13,8 @@ import {
 } from '../utils/screenOrientation';
 
 type ActiveGame = 'hub' | 'runner' | 'split' | 'stakeout';
-type GameState = 'TITLE_MENU' | 'PLAYING' | 'GAME_OVER';
+type StageNumber = 1 | 2 | 3 | 4;
+type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'STAGE_DISMANTLING' | 'STAGE_COMPLETE' | 'GAME_OVER';
 type GapBucket = 'tight' | 'medium' | 'wide';
 type ImpactType = 'penalty' | 'life' | 'none';
 
@@ -83,11 +84,19 @@ const computePoleX = (logicalW: number): number =>
   Math.round(Math.max(88, Math.min(180, logicalW * 0.22)));
 
 const PX_PER_METER = 18;
-const TIER_MEDIUM_SCORE = 250;
-const TIER_HARD_SCORE = 500;
+const TOTAL_STAGES = 4;
+const STAGE_LENGTH_METERS = 2000;
+const STAGE_DISTANCE_PX = STAGE_LENGTH_METERS * PX_PER_METER;
+const DISMANTLE_DURATION = 1.75;
+const FINISH_STOP_OFFSET = 32;
 const TIER_EXPERT_SCORE = 1000;
-const TIER_TURBO_SCORE = 3000;
-const ROLLING_START_WORLD_X = TIER_MEDIUM_SCORE * PX_PER_METER;
+
+const STAGE_SPEEDS: Record<StageNumber, { start: number; end: number; rolling: boolean }> = {
+  1: { start: 158, end: 205, rolling: false },
+  2: { start: 190, end: 245, rolling: true },
+  3: { start: 220, end: 285, rolling: true },
+  4: { start: 250, end: 335, rolling: true },
+};
 
 const PENALTY_DEDUCTION = 25;
 
@@ -106,14 +115,21 @@ const getAirPaceScale = (speed: number): number =>
   1 + Math.min(0.48, Math.max(0, (speed - 260) * 0.00145));
 
 const HIGH_SCORE_KEY = 'topo_contour_game_best_distance';
+const MAX_UNLOCKED_STAGE_KEY = 'topo_contour_game_max_unlocked_stage';
+
+let activeStageForTerrain: StageNumber = 1;
 
 const getTerrainBaseY = (worldX: number): number => {
-  if (worldX <= ROLLING_START_WORLD_X) {
+  if (activeStageForTerrain === 1) {
     return BASE_GROUND_Y;
   }
-  const t = worldX - ROLLING_START_WORLD_X;
-  const blend = Math.min(1, t / 460);
-  const wave = Math.sin(t * 0.0046) * 22 + Math.sin(t * 0.0108) * 9;
+  const startBlend = Math.min(1, Math.max(0, worldX / 460));
+  const apronBlend = Math.min(1, Math.max(0, (STAGE_DISTANCE_PX - 260 - worldX) / 420));
+  const blend = startBlend * apronBlend;
+  if (blend <= 0.001) {
+    return BASE_GROUND_Y;
+  }
+  const wave = Math.sin(worldX * 0.0046) * 22 + Math.sin(worldX * 0.0108) * 9;
   return BASE_GROUND_Y - wave * blend;
 };
 
@@ -157,10 +173,19 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     highLevel: 0,
   });
 
+  const [currentStage, setCurrentStage] = useState<StageNumber>(1);
+  const [maxUnlockedStage, setMaxUnlockedStage] = useState<StageNumber>(() => {
+    const raw = parseInt(safeStorage.getItem(MAX_UNLOCKED_STAGE_KEY) || '1', 10);
+    if (raw >= 4) return 4;
+    if (raw >= 3) return 3;
+    if (raw >= 2) return 2;
+    return 1;
+  });
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [distance, setDistance] = useState(0);
   const [spareLives, setSpareLives] = useState(0);
   const [phaseNotice, setPhaseNotice] = useState<string | null>(null);
+  const [lastPenaltyPoints, setLastPenaltyPoints] = useState(0);
   const [highScore, setHighScore] = useState<number>(() => {
     const raw = parseInt(safeStorage.getItem(HIGH_SCORE_KEY) || '0', 10);
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
@@ -174,6 +199,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const logicalWRef = useRef<number>(DEFAULT_LOGICAL_W);
   const poleXRef = useRef<number>(DEFAULT_POLE_X);
   const activePointerIdRef = useRef<number | null>(null);
+  const stageRef = useRef<StageNumber>(1);
+  const maxUnlockedStageRef = useRef<StageNumber>(maxUnlockedStage);
+  const carryOverLivesRef = useRef<number>(0);
 
   const gameStateRef = useRef<GameState>('TITLE_MENU');
   const highScoreRef = useRef<number>(highScore);
@@ -195,10 +223,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     peakScore: 0,
     lastMilestone: 0,
     spareLives: 0,
-    grantedLifeTier: 0 as 0 | 250 | 500 | 1000,
-    turboStarted: false,
     invulnerableTimer: 0,
     noticeTimer: 0,
+    dismantleTimer: 0,
     floatingPenalty: null as FloatingPenalty | null,
     speed: 158,
     runPhase: 0,
@@ -210,39 +237,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   });
 
   useEffect(() => {
+    maxUnlockedStageRef.current = maxUnlockedStage;
+  }, [maxUnlockedStage]);
+
+  useEffect(() => {
     highScoreRef.current = highScore;
   }, [highScore]);
 
   const spawnNextFeature = useCallback((startFromX: number) => {
     const sim = simRef.current;
     const speed = sim.speed;
-    const predictedWorldMeters = Math.floor((sim.distancePx + startFromX) / PX_PER_METER);
+    const tier: StageNumber = stageRef.current;
+    const stageProgress = Math.min(1, Math.max(0, (sim.distancePx + startFromX) / STAGE_DISTANCE_PX));
 
-    const tier: 1 | 2 | 3 | 4 =
-      predictedWorldMeters >= TIER_EXPERT_SCORE
-        ? 4
-        : predictedWorldMeters >= TIER_HARD_SCORE
-          ? 3
-          : predictedWorldMeters >= TIER_MEDIUM_SCORE
-            ? 2
-            : 1;
-
-    const isTurbo = sim.peakScore >= TIER_TURBO_SCORE || predictedWorldMeters >= TIER_TURBO_SCORE;
-
-    // Non-uniform spacing between terrain features; progressively tighten cadence after 3000 points
+    // Non-uniform spacing between terrain features; gradually tightens toward the end of each 2000m stage
     let chosenBucket: GapBucket;
     if (tier === 1) {
       const candidates: GapBucket[] = ['medium', 'wide'].filter((b) => b !== sim.lastGapBucket) as GapBucket[];
       chosenBucket = candidates[Math.floor(Math.random() * candidates.length)];
-    } else if (isTurbo) {
-      const r = Math.random();
-      const weighted: GapBucket = r < 0.45 ? 'tight' : r < 0.9 ? 'medium' : 'wide';
-      chosenBucket =
-        weighted === sim.lastGapBucket
-          ? sim.lastGapBucket === 'tight'
-            ? 'medium'
-            : 'tight'
-          : weighted;
     } else {
       const candidates: GapBucket[] = (['tight', 'medium', 'wide'] as GapBucket[]).filter(
         (b) => b !== sim.lastGapBucket
@@ -251,9 +263,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     }
     sim.lastGapBucket = chosenBucket;
 
-    const expertBlend = Math.min(1, Math.max(0, (predictedWorldMeters - TIER_EXPERT_SCORE) / 2000));
-    const turboProgress = Math.min(1, Math.max(0, (speed - 315) / 260));
-    const reactionSec = isTurbo ? 0.36 - turboProgress * 0.11 : 0.44 - expertBlend * 0.08;
+    const reactionSec = tier === 4 ? 0.44 - stageProgress * 0.08 : 0.46;
 
     const minSafeGap =
       tier === 1
@@ -262,34 +272,27 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           ? Math.max(122, speed * 0.54)
           : tier === 3
             ? Math.max(116, speed * 0.46)
-            : Math.max(106, speed * reactionSec);
+            : Math.max(108, speed * reactionSec);
 
     let gap = minSafeGap;
     if (chosenBucket === 'tight') {
-      gap = minSafeGap + Math.random() * (isTurbo ? 16 : 28);
+      gap = minSafeGap + Math.random() * 28;
     } else if (chosenBucket === 'medium') {
-      gap =
-        minSafeGap +
-        (tier === 1
-          ? 45 + Math.random() * 65
-          : isTurbo
-            ? 24 + Math.random() * 34
-            : 58 + Math.random() * 64);
+      gap = minSafeGap + (tier === 1 ? 45 + Math.random() * 65 : 58 + Math.random() * 64);
     } else {
-      gap =
-        minSafeGap +
-        (tier === 1
-          ? 120 + Math.random() * 95
-          : isTurbo
-            ? 68 + Math.random() * 52
-            : 148 + Math.random() * 105);
+      gap = minSafeGap + (tier === 1 ? 120 + Math.random() * 95 : 148 + Math.random() * 105);
     }
 
     let baseX = startFromX + gap;
 
+    // Keep the final approach apron clear so the GNSS pilye stands unobstructed
+    if (sim.distancePx + baseX > STAGE_DISTANCE_PX - 230) {
+      return;
+    }
+
     let pool: TerrainFeatureKind[];
     if (tier === 1) {
-      // Tier 1 (0–249m): Small ridge (-25), boundary stake (-25), small creek (-25)
+      // Tier 1 (Bölüm 1): Small ridge (-25), boundary stake (-25), small creek (-25)
       pool = ['ridge', 'stake', 'creek'];
     } else if (tier === 2) {
       // Tier 2 (250–499m): Sloped terrain, big/small ridges, stake (-25), small creek (-25) & deep creek (life)
@@ -338,7 +341,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const extraRatio = chosenKind === 'pickup' ? 0.14 : 0.1;
       const travelToPole = Math.max(0, startFromX - poleXRef.current);
       const catchUpPadding = travelToPole * extraRatio;
-      baseX += Math.round(catchUpPadding) + (isTurbo ? 32 : 48);
+      baseX += Math.round(catchUpPadding) + 48;
+      if (sim.distancePx + baseX > STAGE_DISTANCE_PX - 250) {
+        return;
+      }
     }
 
     switch (chosenKind) {
@@ -556,68 +562,107 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     }
   }, []);
 
+  const startStage = useCallback(
+    (stageToStart?: StageNumber, startingLives?: number) => {
+      const targetStage: StageNumber = stageToStart ?? stageRef.current;
+      const cfg = STAGE_SPEEDS[targetStage];
+      const livesToUse = startingLives ?? carryOverLivesRef.current;
+
+      stageRef.current = targetStage;
+      activeStageForTerrain = targetStage;
+      setCurrentStage(targetStage);
+      carryOverLivesRef.current = livesToUse;
+
+      const sim = simRef.current;
+      const logicalW = logicalWRef.current;
+      sim.poleY = BASE_GROUND_Y;
+      sim.poleVy = 0;
+      sim.isGrounded = true;
+      sim.isHolding = false;
+      sim.holdTimer = 0;
+      sim.jumpBufferTimer = 0;
+      sim.coyoteTimer = 0;
+      activePointerIdRef.current = null;
+      sim.distancePx = 0;
+      sim.penaltyPoints = 0;
+      sim.score = 0;
+      sim.peakScore = 0;
+      sim.lastMilestone = 0;
+      sim.spareLives = livesToUse;
+      sim.invulnerableTimer = 0;
+      sim.noticeTimer = 2.0;
+      sim.dismantleTimer = 0;
+      sim.floatingPenalty = null;
+      sim.speed = cfg.start;
+      sim.runPhase = 0;
+      sim.features = [];
+      sim.lastFeatureKind = 'ridge';
+      sim.lastGapBucket = 'medium';
+
+      // Initial gentle warm-up feature inside the current stage
+      sim.features.push({
+        kind: 'ridge',
+        impactType: 'penalty',
+        x: logicalW + 80,
+        width: 34,
+        height: 20,
+        plateauRatio: 0,
+        label: 'Küçük Tepe',
+      });
+      spawnNextFeature(logicalW + 114);
+      const tail = sim.features[sim.features.length - 1];
+      if (tail) {
+        spawnNextFeature(tail.x + tail.width);
+      }
+
+      setDistance(0);
+      setLastPenaltyPoints(0);
+      if (distanceTextRef.current) {
+        distanceTextRef.current.textContent = `0 / ${STAGE_LENGTH_METERS} m`;
+      }
+      setSpareLives(livesToUse);
+      setPhaseNotice(`${tRef.current('Bölüm')} ${targetStage}/${TOTAL_STAGES} · ${STAGE_LENGTH_METERS} m`);
+      setIsNewRecord(false);
+      setCrashReason('obstacle');
+      needsStaticRenderRef.current = true;
+      gameStateRef.current = 'PLAYING';
+      setGameState('PLAYING');
+    },
+    [spawnNextFeature]
+  );
+
   const resetAndStartGame = useCallback(() => {
-    const sim = simRef.current;
-    const logicalW = logicalWRef.current;
-    sim.poleY = BASE_GROUND_Y;
-    sim.poleVy = 0;
-    sim.isGrounded = true;
-    sim.isHolding = false;
-    sim.holdTimer = 0;
-    sim.jumpBufferTimer = 0;
-    sim.coyoteTimer = 0;
-    activePointerIdRef.current = null;
-    sim.distancePx = 0;
-    sim.penaltyPoints = 0;
-    sim.score = 0;
-    sim.peakScore = 0;
-    sim.lastMilestone = 0;
-    sim.spareLives = 0;
-    sim.grantedLifeTier = 0;
-    sim.turboStarted = false;
-    sim.invulnerableTimer = 0;
-    sim.noticeTimer = 0;
-    sim.floatingPenalty = null;
-    sim.speed = 158;
-    sim.runPhase = 0;
-    sim.features = [];
-    sim.lastFeatureKind = 'ridge';
-    sim.lastGapBucket = 'medium';
+    startStage(stageRef.current, carryOverLivesRef.current);
+  }, [startStage]);
 
-    // Gentle Tier 1 (< 250m) initial features
-    sim.features.push({
-      kind: 'ridge',
-      impactType: 'penalty',
-      x: logicalW + 80,
-      width: 34,
-      height: 20,
-      plateauRatio: 0,
-      label: 'Küçük Tepe',
-    });
-    spawnNextFeature(logicalW + 114);
-    const tail = sim.features[sim.features.length - 1];
-    spawnNextFeature(tail.x + tail.width);
-
-    setDistance(0);
-    if (distanceTextRef.current) {
-      distanceTextRef.current.textContent = '0 m';
+  const togglePause = useCallback(() => {
+    if (gameStateRef.current === 'PLAYING') {
+      activePointerIdRef.current = null;
+      simRef.current.isHolding = false;
+      gameStateRef.current = 'PAUSED';
+      needsStaticRenderRef.current = true;
+      setGameState('PAUSED');
+    } else if (gameStateRef.current === 'PAUSED') {
+      activePointerIdRef.current = null;
+      simRef.current.isHolding = false;
+      gameStateRef.current = 'PLAYING';
+      needsStaticRenderRef.current = true;
+      setGameState('PLAYING');
     }
-    setSpareLives(0);
-    setPhaseNotice(null);
-    setIsNewRecord(false);
-    setCrashReason('obstacle');
-    needsStaticRenderRef.current = true;
-    gameStateRef.current = 'PLAYING';
-    setGameState('PLAYING');
-  }, [spawnNextFeature]);
+  }, []);
 
   const startHoldJump = useCallback(
     (pointerId?: number) => {
       if (gameStateRef.current === 'TITLE_MENU') {
-        resetAndStartGame();
+        startStage(stageRef.current, carryOverLivesRef.current);
         return;
       }
-      if (gameStateRef.current === 'GAME_OVER') {
+      if (
+        gameStateRef.current === 'PAUSED' ||
+        gameStateRef.current === 'GAME_OVER' ||
+        gameStateRef.current === 'STAGE_DISMANTLING' ||
+        gameStateRef.current === 'STAGE_COMPLETE'
+      ) {
         return;
       }
 
@@ -665,6 +710,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       setIsForceRotated(false);
       return;
     }
+
+    // Match browser/PWA status bar color to the games header (#1e293b) while open
+    const themeMetas = Array.from(document.querySelectorAll('meta[name="theme-color"]'));
+    const previousThemeColors = themeMetas.map((el) => el.getAttribute('content'));
+    themeMetas.forEach((el) => el.setAttribute('content', '#1e293b'));
+
     lockGameLandscape();
 
     let fallbackTimer: number | null = null;
@@ -719,6 +770,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       document.removeEventListener('fullscreenchange', handleChange);
       document.removeEventListener('webkitfullscreenchange', handleChange as EventListener);
       mq?.removeEventListener?.('change', handleChange);
+      themeMetas.forEach((el, idx) => {
+        const prev = previousThemeColors[idx];
+        if (prev !== null) el.setAttribute('content', prev);
+      });
       setIsForceRotated(false);
       restoreAppPortrait();
     };
@@ -729,12 +784,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       simRef.current.isHolding = false;
       return;
     }
+    stageRef.current = 1;
+    activeStageForTerrain = 1;
+    setCurrentStage(1);
+    carryOverLivesRef.current = 0;
     gameStateRef.current = 'TITLE_MENU';
     needsStaticRenderRef.current = true;
     setGameState('TITLE_MENU');
     setDistance(0);
+    setLastPenaltyPoints(0);
     if (distanceTextRef.current) {
-      distanceTextRef.current.textContent = '0 m';
+      distanceTextRef.current.textContent = `0 / ${STAGE_LENGTH_METERS} m`;
     }
     setSpareLives(0);
     setPhaseNotice(null);
@@ -748,10 +808,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     simRef.current.isGrounded = true;
     simRef.current.isHolding = false;
     simRef.current.spareLives = 0;
-    simRef.current.grantedLifeTier = 0;
-    simRef.current.turboStarted = false;
     simRef.current.invulnerableTimer = 0;
     simRef.current.noticeTimer = 0;
+    simRef.current.dismantleTimer = 0;
     simRef.current.floatingPenalty = null;
     const previewPoleX = poleXRef.current;
     simRef.current.features = [
@@ -765,6 +824,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     if (!isOpen || activeGame !== 'runner') return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'KeyP') {
+        if (e.repeat) return;
+        if (gameStateRef.current === 'PLAYING' || gameStateRef.current === 'PAUSED') {
+          e.preventDefault();
+          togglePause();
+        }
+        return;
+      }
       if (e.code === 'Space' || e.key === 'ArrowUp') {
         e.preventDefault();
         if (e.repeat) return;
@@ -796,7 +863,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleWindowBlur);
     };
-  }, [isOpen, activeGame, releaseHoldJump, resetAndStartGame, startHoldJump]);
+  }, [isOpen, activeGame, releaseHoldJump, resetAndStartGame, startHoldJump, togglePause]);
 
   useEffect(() => {
     if (!isOpen || activeGame !== 'runner') return;
@@ -932,7 +999,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       invulnTimer: number,
       runPhase: number,
       isGrounded: boolean,
-      isPlaying: boolean
+      isPlaying: boolean,
+      dismantleProgress = -1
     ) => {
       ctx.save();
       if (invulnTimer > 0 && Math.floor(invulnTimer * 14) % 2 === 0) {
@@ -956,7 +1024,16 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       let backLegAngle = -0.1;
       let frontLegAngle = 0.1;
       let backArmAngle = 0.14;
-      if (isPlaying) {
+      if (dismantleProgress >= 0) {
+        backLegAngle = -0.06;
+        frontLegAngle = 0.08;
+        // Reach up toward the GNSS receiver on the pilye, then lower arms as it is detached
+        const reach =
+          dismantleProgress < 0.45
+            ? Math.sin((dismantleProgress / 0.45) * (Math.PI / 2))
+            : Math.max(0.15, 1 - (dismantleProgress - 0.45) / 0.5);
+        backArmAngle = -0.35 - reach * 1.1;
+      } else if (isPlaying) {
         if (isGrounded) {
           const stride = Math.sin(runPhase) * 0.56;
           backLegAngle = -stride;
@@ -1987,6 +2064,187 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       drawFeatureLabel(ctx, cx, labelY, obs.label, false);
     };
 
+    const drawPilyeMonument = (
+      ctx: CanvasRenderingContext2D,
+      cx: number,
+      groundY: number,
+      dismantleProgress: number,
+      animTime: number
+    ) => {
+      // Soft ground contact shadow
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+      ctx.beginPath();
+      ctx.ellipse(cx + 1, groundY + 2, 22, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Stepped concrete foundation plinth
+      ctx.fillStyle = '#94A3B8';
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.roundRect(cx - 19, groundY - 6, 38, 6, 1.5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#CBD5E1';
+      ctx.beginPath();
+      ctx.roundRect(cx - 14, groundY - 11, 28, 5.5, 1);
+      ctx.fill();
+      ctx.stroke();
+
+      // Tapered concrete geodetic pillar (Pilye)
+      const pillarTopY = groundY - 46;
+      ctx.fillStyle = '#E2E8F0';
+      ctx.beginPath();
+      ctx.moveTo(cx - 10.5, groundY - 11);
+      ctx.lineTo(cx + 10.5, groundY - 11);
+      ctx.lineTo(cx + 8, pillarTopY);
+      ctx.lineTo(cx - 8, pillarTopY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Right-side concrete shading for subtle 3D depth
+      ctx.fillStyle = 'rgba(100, 116, 139, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(cx + 1, groundY - 11);
+      ctx.lineTo(cx + 10.5, groundY - 11);
+      ctx.lineTo(cx + 8, pillarTopY);
+      ctx.lineTo(cx + 1, pillarTopY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Red/white geodetic identification collar band
+      ctx.fillStyle = '#DC2626';
+      ctx.fillRect(cx - 8.8, pillarTopY + 7, 17.6, 4.5);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(cx - 8.8, pillarTopY + 11.5, 17.6, 3);
+
+      // Pillar top brass centering plate & screw bolt
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(cx - 9, pillarTopY - 2.5, 18, 3);
+      ctx.fillStyle = '#D97706';
+      ctx.beginPath();
+      ctx.arc(cx, pillarTopY - 3, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle triangle geodetic benchmark symbol on the concrete face
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.moveTo(cx, pillarTopY + 21);
+      ctx.lineTo(cx + 4, pillarTopY + 28);
+      ctx.lineTo(cx - 4, pillarTopY + 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(cx, pillarTopY + 25.5, 1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tribrach leveling base + GNSS receiver dome (detaches during dismantling)
+      const isDismantling = dismantleProgress >= 0;
+      const twistPhase = isDismantling && dismantleProgress < 0.35
+        ? Math.sin(dismantleProgress * 46) * 0.14
+        : 0;
+      const detachT = isDismantling ? Math.max(0, Math.min(1, (dismantleProgress - 0.32) / 0.56)) : 0;
+      const easedDetach = 1 - Math.pow(1 - detachT, 3);
+
+      const gnssX = cx - easedDetach * 24;
+      const gnssY =
+        pillarTopY - 12 - Math.sin(easedDetach * Math.PI) * 14 + easedDetach * 24;
+      const gnssScale = 1 - easedDetach * 0.16;
+
+      // Tribrach base stays briefly then unscrews with the unit
+      const tribrachAlpha = Math.max(0, 1 - detachT * 1.4);
+      if (tribrachAlpha > 0.05) {
+        ctx.save();
+        ctx.globalAlpha = tribrachAlpha;
+        ctx.fillStyle = '#1E293B';
+        ctx.fillRect(cx - 7, pillarTopY - 6.5, 14, 3);
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(cx - 5.5, pillarTopY - 4, 2, 1.5);
+        ctx.fillRect(cx - 1, pillarTopY - 4, 2, 1.5);
+        ctx.fillRect(cx + 3.5, pillarTopY - 4, 2, 1.5);
+        ctx.restore();
+      }
+
+      // GNSS Receiver Dome
+      ctx.save();
+      ctx.translate(gnssX, gnssY);
+      ctx.rotate(twistPhase);
+      ctx.scale(gnssScale, gnssScale);
+
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(-3.8, 3, 7.6, 2.5);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-8.8, 2);
+      ctx.quadraticCurveTo(0, -6.8, 8.8, 2);
+      ctx.lineTo(7.4, 3.8);
+      ctx.lineTo(-7.4, 3.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#0284C7';
+      ctx.fillRect(-7.2, 1.2, 14.4, 2);
+
+      // Blinking green RTK fix LED
+      const ledOn = Math.floor(animTime * 4) % 2 === 0;
+      ctx.fillStyle = ledOn ? '#10B981' : '#059669';
+      ctx.beginPath();
+      ctx.arc(3.5, -0.4, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pulsing satellite signal arcs while mounted
+      if (detachT < 0.15) {
+        const arcAlpha = (1 - detachT / 0.15) * (0.55 + Math.sin(animTime * 5) * 0.25);
+        ctx.strokeStyle = `rgba(2, 132, 199, ${arcAlpha.toFixed(2)})`;
+        ctx.lineWidth = 1.3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, -3.5, 9, -Math.PI * 0.78, -Math.PI * 0.22);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, -3.5, 13.5, -Math.PI * 0.74, -Math.PI * 0.26);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Completion checkmark badge once receiver is removed
+      if (dismantleProgress > 0.72) {
+        const badgeT = Math.min(1, (dismantleProgress - 0.72) / 0.22);
+        ctx.save();
+        ctx.translate(cx, pillarTopY - 22);
+        ctx.scale(badgeT, badgeT);
+        ctx.fillStyle = '#059669';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-4, 0.2);
+        ctx.lineTo(-1.2, 3);
+        ctx.lineTo(4.2, -3);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      drawFeatureLabel(ctx, cx, groundY + 13, 'Nirengi · Pilye', false);
+      ctx.restore();
+    };
+
     const renderFrame = () => {
       const ctx = cachedCtx;
       if (!ctx) return;
@@ -2149,6 +2407,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       void cachedClientH;
 
       const poleX = poleXRef.current;
+
+      // Render the 2000m finish GNSS pilye monument whenever it enters view
+      const pilyeScreenX = STAGE_DISTANCE_PX - sim.distancePx + poleX;
+      if (
+        gameStateRef.current !== 'TITLE_MENU' &&
+        pilyeScreenX > -60 &&
+        pilyeScreenX < logicalW + 80
+      ) {
+        const pilyeGroundY = getTerrainBaseY(STAGE_DISTANCE_PX);
+        const dismantleProg =
+          gameStateRef.current === 'STAGE_DISMANTLING'
+            ? Math.min(1, sim.dismantleTimer / DISMANTLE_DURATION)
+            : gameStateRef.current === 'STAGE_COMPLETE'
+              ? 1
+              : -1;
+        drawPilyeMonument(ctx, pilyeScreenX, pilyeGroundY, dismantleProg, sim.animTime);
+      }
+
       const support = getSupportInfoAtX(
         poleX,
         sim.distancePx,
@@ -2158,6 +2434,13 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       );
       let tilt = support.slopeTilt * 0.55;
       let bobY = 0;
+      const isDismantlingState = gameStateRef.current === 'STAGE_DISMANTLING';
+      const dismantleProg = isDismantlingState
+        ? Math.min(1, sim.dismantleTimer / DISMANTLE_DURATION)
+        : gameStateRef.current === 'STAGE_COMPLETE'
+          ? 1
+          : -1;
+
       if (gameStateRef.current === 'PLAYING') {
         if (sim.isGrounded) {
           bobY = Math.abs(Math.sin(sim.runPhase)) * -2;
@@ -2165,6 +2448,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         } else {
           tilt = sim.poleVy < 0 ? -0.11 : 0.09;
         }
+      } else if (isDismantlingState) {
+        tilt = dismantleProg < 0.45 ? 0.08 : 0;
       }
 
       drawSurveyor(
@@ -2176,7 +2461,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         sim.invulnerableTimer,
         sim.runPhase,
         sim.isGrounded,
-        gameStateRef.current === 'PLAYING'
+        gameStateRef.current === 'PLAYING',
+        dismantleProg
       );
 
       // Floating -25 penalty feedback
@@ -2208,7 +2494,36 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
       const sim = simRef.current;
       const logicalW = logicalWRef.current;
-      sim.animTime += dt;
+      if (gameStateRef.current !== 'PAUSED') {
+        sim.animTime += dt;
+      }
+
+      if (gameStateRef.current === 'STAGE_DISMANTLING') {
+        sim.dismantleTimer += dt;
+        sim.poleY += (BASE_GROUND_Y - sim.poleY) * Math.min(1, dt * 10);
+        sim.isGrounded = true;
+        if (sim.dismantleTimer >= DISMANTLE_DURATION) {
+          sim.dismantleTimer = DISMANTLE_DURATION;
+          const nextLives = sim.spareLives + 1;
+          sim.spareLives = nextLives;
+          carryOverLivesRef.current = nextLives;
+          setSpareLives(nextLives);
+          setDistance(STAGE_LENGTH_METERS);
+          setLastPenaltyPoints(sim.penaltyPoints);
+          const unlocked = Math.min(TOTAL_STAGES, stageRef.current + 1) as StageNumber;
+          if (unlocked > maxUnlockedStageRef.current) {
+            maxUnlockedStageRef.current = unlocked;
+            setMaxUnlockedStage(unlocked);
+            safeStorage.setItem(MAX_UNLOCKED_STAGE_KEY, String(unlocked));
+          }
+          gameStateRef.current = 'STAGE_COMPLETE';
+          needsStaticRenderRef.current = true;
+          setGameState('STAGE_COMPLETE');
+        }
+        renderFrame();
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
 
       if (gameStateRef.current === 'PLAYING') {
         if (sim.invulnerableTimer > 0) {
@@ -2227,64 +2542,48 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           }
         }
 
-        const worldMeters = Math.floor(sim.distancePx / PX_PER_METER);
-
-        // Smooth progressive speed curve: climbs through 4 tiers and keeps accelerating past 3000 points
-        if (sim.peakScore >= TIER_TURBO_SCORE) {
-          sim.speed = Math.min(640, 315 + (sim.peakScore - TIER_TURBO_SCORE) * 0.045);
-        } else if (worldMeters < TIER_MEDIUM_SCORE) {
-          sim.speed = 158 + (worldMeters / TIER_MEDIUM_SCORE) * 22;
-        } else if (worldMeters < TIER_HARD_SCORE) {
-          sim.speed = 180 + ((worldMeters - TIER_MEDIUM_SCORE) / 250) * 35;
-        } else if (worldMeters < TIER_EXPERT_SCORE) {
-          sim.speed = 215 + ((worldMeters - TIER_HARD_SCORE) / 500) * 45;
-        } else {
-          sim.speed = Math.min(315, 260 + ((worldMeters - TIER_EXPERT_SCORE) / 2000) * 55);
-        }
+        const cfg = STAGE_SPEEDS[stageRef.current];
+        const stageProgress = Math.min(1, Math.max(0, sim.distancePx / STAGE_DISTANCE_PX));
+        sim.speed = cfg.start + (cfg.end - cfg.start) * stageProgress;
 
         const dx = sim.speed * dt;
-        sim.distancePx += dx;
+        sim.distancePx = Math.min(STAGE_DISTANCE_PX - FINISH_STOP_OFFSET, sim.distancePx + dx);
         sim.groundScroll += dx;
         sim.runPhase += dt * (9.0 + (sim.speed - 158) * 0.025);
 
-        const nextWorldMeters = Math.floor(sim.distancePx / PX_PER_METER);
+        const nextWorldMeters = Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
         const nextScore = Math.max(0, nextWorldMeters - sim.penaltyPoints);
         sim.peakScore = Math.max(sim.peakScore, nextScore);
         const poleX = poleXRef.current;
         const poleBaseGroundY = getTerrainBaseY(sim.distancePx + poleX);
 
-        if (nextScore !== sim.score) {
+        if (nextWorldMeters !== sim.lastMilestone || nextScore !== sim.score) {
           sim.score = nextScore;
+          sim.lastMilestone = nextWorldMeters;
           if (distanceTextRef.current) {
-            distanceTextRef.current.textContent = `${nextScore} m`;
+            distanceTextRef.current.textContent = `${nextWorldMeters} / ${STAGE_LENGTH_METERS} m`;
           }
         }
 
-        // Spare lives & tier transitions unlock monotonically based on world progression
-        if (nextScore >= TIER_TURBO_SCORE && !sim.turboStarted) {
-          sim.turboStarted = true;
-          sim.noticeTimer = 2.0;
-          setPhaseNotice(tRef.current('3000 m · Hız Artışı Başladı!'));
-        } else if (nextWorldMeters >= TIER_EXPERT_SCORE && sim.grantedLifeTier < 1000) {
-          sim.grantedLifeTier = 1000;
-          sim.spareLives = Math.max(sim.spareLives, 3);
-          setSpareLives(sim.spareLives);
-          sim.noticeTimer = 2.0;
-          setPhaseNotice(tRef.current('Uzman Parkur · 3 Yedek Can'));
-        } else if (nextWorldMeters >= TIER_HARD_SCORE && sim.grantedLifeTier < 500) {
-          sim.grantedLifeTier = 500;
-          sim.spareLives = Math.max(sim.spareLives, 2);
-          setSpareLives(sim.spareLives);
-          sim.noticeTimer = 2.0;
-          setPhaseNotice(tRef.current('İleri Parkur · 2 Yedek Can'));
-        } else if (nextWorldMeters >= TIER_MEDIUM_SCORE && sim.grantedLifeTier < 250) {
-          sim.grantedLifeTier = 250;
-          sim.spareLives = Math.max(sim.spareLives, 1);
-          setSpareLives(sim.spareLives);
-          sim.noticeTimer = 2.0;
-          setPhaseNotice(tRef.current('Orta Parkur · +1 Yedek Can'));
+        // Reached the GNSS pilye monument at 2000 m -> halt and dismantle the receiver
+        if (sim.distancePx >= STAGE_DISTANCE_PX - FINISH_STOP_OFFSET) {
+          sim.isHolding = false;
+          sim.poleVy = 0;
+          sim.poleY = BASE_GROUND_Y;
+          sim.isGrounded = true;
+          sim.dismantleTimer = 0;
+          sim.floatingPenalty = null;
+          setPhaseNotice(tRef.current('GNSS Alıcısı Sökülüyor...'));
+          if (distanceTextRef.current) {
+            distanceTextRef.current.textContent = `${STAGE_LENGTH_METERS} / ${STAGE_LENGTH_METERS} m`;
+          }
+          gameStateRef.current = 'STAGE_DISMANTLING';
+          needsStaticRenderRef.current = true;
+          setGameState('STAGE_DISMANTLING');
+          renderFrame();
+          rafId = requestAnimationFrame(tick);
+          return;
         }
-        sim.lastMilestone = Math.max(sim.lastMilestone, Math.floor(nextScore / 100));
 
         if (sim.jumpBufferTimer > 0) {
           sim.jumpBufferTimer = Math.max(0, sim.jumpBufferTimer - dt);
@@ -2527,11 +2826,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
         if (hitImpact === 'penalty') {
           sim.penaltyPoints += PENALTY_DEDUCTION;
-          const penalizedScore = Math.max(0, Math.floor(sim.distancePx / PX_PER_METER) - sim.penaltyPoints);
-          sim.score = penalizedScore;
-          if (distanceTextRef.current) {
-            distanceTextRef.current.textContent = `${penalizedScore} m`;
-          }
+          const curWorldMeters = Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
+          sim.score = Math.max(0, curWorldMeters - sim.penaltyPoints);
           sim.invulnerableTimer = 1.1;
           sim.poleVy = 0;
           if (sim.poleY > poleBaseGroundY) {
@@ -2560,7 +2856,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             sim.isHolding = false;
             gameStateRef.current = 'GAME_OVER';
             needsStaticRenderRef.current = true;
-            setDistance(sim.score);
+            const reachedMeters = Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
+            setDistance(reachedMeters);
+            setLastPenaltyPoints(sim.penaltyPoints);
             setCrashReason(hitReason);
             setGameState('GAME_OVER');
 
@@ -2624,7 +2922,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       className={`fixed inset-0 z-[120] animate-in fade-in duration-200 ${
         isForceRotated
           ? 'bg-slate-800'
-          : `flex items-center justify-center p-4 landscape:p-1.5 ${
+          : `flex items-center justify-center p-4 landscape:p-0 landscape:bg-slate-800 ${
               activeGame === 'hub' ? 'bg-slate-900/60 backdrop-blur-sm' : 'bg-slate-900/75'
             }`
       }`}
@@ -2641,18 +2939,18 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       }
     >
       <div
-        className={`bg-white overflow-hidden select-none ${
+        className={`overflow-hidden select-none ${
           isForceRotated
-            ? 'fixed top-1/2 left-1/2 w-[100dvh] h-[100dvw] -translate-x-1/2 -translate-y-1/2 rotate-90 rounded-none border-0 shadow-none flex flex-col pt-[max(0px,env(safe-area-inset-right))] pb-[max(0px,env(safe-area-inset-left))]'
-            : 'w-full max-w-md landscape:max-w-4xl landscape:h-[calc(100dvh-12px)] landscape:flex landscape:flex-col rounded-3xl landscape:rounded-2xl shadow-2xl border border-slate-200'
+            ? 'fixed top-1/2 left-1/2 w-[100dvh] h-[100dvw] -translate-x-1/2 -translate-y-1/2 rotate-90 bg-slate-800 rounded-none border-0 shadow-none flex flex-col'
+            : 'w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 landscape:max-w-none landscape:h-full landscape:bg-slate-800 landscape:rounded-none landscape:border-0 landscape:shadow-none landscape:flex landscape:flex-col'
         }`}
       >
         {/* Fixed-height Top HUD Header */}
         <div
           className={`bg-slate-800 text-white flex items-center justify-between gap-2 shrink-0 ${
             isForceRotated
-              ? 'py-1.5 min-h-[48px] pl-[max(0.875rem,env(safe-area-inset-top))] pr-[max(0.875rem,env(safe-area-inset-bottom))]'
-              : 'px-3.5 sm:px-4 py-3 landscape:py-1.5 min-h-[64px] landscape:min-h-[48px]'
+              ? 'min-h-[48px] pt-[max(0.375rem,env(safe-area-inset-right))] pb-1.5 pl-[max(0.875rem,env(safe-area-inset-top))] pr-[max(0.875rem,env(safe-area-inset-bottom))]'
+              : 'px-3.5 sm:px-4 py-3 min-h-[64px] landscape:min-h-[48px] landscape:pt-[max(0.375rem,env(safe-area-inset-top))] landscape:pb-1.5 landscape:pl-[max(0.875rem,env(safe-area-inset-left))] landscape:pr-[max(0.875rem,env(safe-area-inset-right))]'
           }`}
         >
           {activeGame === 'hub' ? (
@@ -2687,12 +2985,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
                 {activeGame === 'runner' ? (
                   <div className="flex items-center gap-2 text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
-                    <span>
-                      {t('Mesafe')}: <strong ref={distanceTextRef} className="text-white">{distance} m</strong>
+                    <span className="text-amber-300 font-bold">
+                      {t('Bölüm')} {currentStage}/{TOTAL_STAGES}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>
-                      {t('Rekor')}: <strong className="text-amber-300">{highScore} m</strong>
+                      <strong ref={distanceTextRef} className="text-white">
+                        {distance} / {STAGE_LENGTH_METERS} m
+                      </strong>
                     </span>
                   </div>
                 ) : activeGame === 'split' ? (
@@ -2737,8 +3037,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         <div
           className={`relative w-full overflow-hidden ${
             isForceRotated
-              ? 'flex-1 h-auto max-h-none pl-[env(safe-area-inset-top)] pr-[env(safe-area-inset-bottom)]'
-              : 'h-[460px] sm:h-[510px] max-h-[82dvh] landscape:flex-1 landscape:h-auto landscape:max-h-none'
+              ? 'flex-1 h-auto max-h-none pl-[env(safe-area-inset-top)] pr-[env(safe-area-inset-bottom)] pb-[env(safe-area-inset-left)]'
+              : 'h-[460px] sm:h-[510px] max-h-[82dvh] landscape:flex-1 landscape:h-auto landscape:max-h-none landscape:pl-[env(safe-area-inset-left)] landscape:pr-[env(safe-area-inset-right)] landscape:pb-[env(safe-area-inset-bottom)]'
           } ${activeGame === 'hub' ? 'bg-slate-50' : 'bg-slate-100 touch-none'}`}
         >
           {activeGame === 'hub' ? (
@@ -3159,42 +3459,120 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 className="w-full h-full block cursor-pointer touch-none select-none"
               />
 
-              {/* Top-right Spare Lives HUD inside Game Viewport */}
+              {/* Top-right Spare Lives & Pause Controls inside Game Viewport */}
               {gameState !== 'TITLE_MENU' && (
-                <div
-                  className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/95 border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums pointer-events-none"
-                  aria-label={`${t('Yedek Can')}: ${spareLives}`}
-                >
-                  <i
-                    className={`fas fa-heart text-[11px] ${spareLives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
-                    aria-hidden="true"
-                  ></i>
-                  <strong className={spareLives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
-                    ×{spareLives}
-                  </strong>
+                <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
+                  <div
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white/95 border border-slate-200/90 rounded-lg shadow-xs text-xs font-mono tabular-nums pointer-events-none"
+                    aria-label={`${t('Yedek Can')}: ${spareLives}`}
+                  >
+                    <i
+                      className={`fas fa-heart text-[11px] ${spareLives > 0 ? 'text-rose-500' : 'text-slate-300'}`}
+                      aria-hidden="true"
+                    ></i>
+                    <strong className={spareLives > 0 ? 'text-slate-800 font-black' : 'text-slate-400 font-bold'}>
+                      ×{spareLives}
+                    </strong>
+                  </div>
+
+                  {(gameState === 'PLAYING' || gameState === 'PAUSED') && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        togglePause();
+                      }}
+                      className="w-8 h-8 rounded-lg bg-white/95 hover:bg-white border border-slate-200/90 hover:border-slate-300 text-slate-700 shadow-xs flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                      title={gameState === 'PAUSED' ? t('Devam Et') : t('Duraklat')}
+                      aria-label={gameState === 'PAUSED' ? t('Devam Et') : t('Duraklat')}
+                    >
+                      <i
+                        className={`fas ${gameState === 'PAUSED' ? 'fa-play' : 'fa-pause'} text-[11px]`}
+                        aria-hidden="true"
+                      ></i>
+                    </button>
+                  )}
                 </div>
               )}
 
               {/* Non-blocking Stage & Life Notification Banner */}
-              {gameState === 'PLAYING' && phaseNotice && (
-                <div className="absolute top-3 left-3 z-10 max-w-[calc(100%-96px)] truncate px-3 py-1 bg-slate-900/85 text-white text-[11px] font-bold rounded-lg shadow-md whitespace-nowrap pointer-events-none animate-in fade-in duration-150">
+              {(gameState === 'PLAYING' || gameState === 'STAGE_DISMANTLING') && phaseNotice && (
+                <div className="absolute top-3 left-3 z-10 max-w-[calc(100%-130px)] truncate px-3 py-1 bg-slate-900/85 text-white text-[11px] font-bold rounded-lg shadow-md whitespace-nowrap pointer-events-none animate-in fade-in duration-150">
                   {phaseNotice}
                 </div>
               )}
 
-              {/* Centered Title Overlay inside Fixed Canvas */}
-              {gameState === 'TITLE_MENU' && (
-                <div className="absolute inset-0 bg-slate-900/20 flex items-center justify-center p-4 pointer-events-none">
-                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-4 max-w-[310px] w-full text-center pointer-events-auto">
+              {/* Centered Pause Overlay */}
+              {gameState === 'PAUSED' && (
+                <div className="absolute inset-0 z-10 bg-slate-900/30 flex items-center justify-center p-4">
+                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-4 max-w-[290px] w-full text-center">
                     <p className="text-sm font-black text-slate-900">
-                      {t('Arazi Koşusu')}
+                      {t('Oyun Duraklatıldı')}
                     </p>
-                    <p className="text-xs font-medium text-slate-600 mt-1.5 leading-relaxed">
-                      {t('Eşyükselti tepeleri, dere yatakları ve saha engellerini aşın. Kısa dokunuşla zıplayın, hafif basılı tutarak uzağa atlayın.')}
+                    <p className="text-xs font-mono text-slate-500 mt-1">
+                      {t('Bölüm')} {currentStage}/{TOTAL_STAGES}
                     </p>
                     <button
                       type="button"
-                      onClick={resetAndStartGame}
+                      onClick={togglePause}
+                      className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                    >
+                      {t('Devam Et')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startStage(currentStage, carryOverLivesRef.current)}
+                      className="mt-1.5 w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {t('Bölümü Tekrarla')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Centered Title Overlay with Stage Selector */}
+              {gameState === 'TITLE_MENU' && (
+                <div className="absolute inset-0 bg-slate-900/20 flex items-center justify-center p-4 pointer-events-none">
+                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-4 max-w-[330px] w-full text-center pointer-events-auto">
+                    <p className="text-sm font-black text-slate-900">
+                      {t('Arazi Koşusu')} · {t('Bölüm')} {currentStage}/{TOTAL_STAGES}
+                    </p>
+                    <p className="text-xs font-medium text-slate-600 mt-1.5 leading-relaxed">
+                      {t('2000 m sonundaki GNSS pilye noktasına ulaşıp alıcıyı sökün. Her bölüm sonunda +1 can kazanırsınız.')}
+                    </p>
+
+                    <div className="grid grid-cols-4 gap-1.5 mt-3">
+                      {([1, 2, 3, 4] as StageNumber[]).map((st) => {
+                        const unlocked = st <= maxUnlockedStage;
+                        const selected = st === currentStage;
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            disabled={!unlocked}
+                            onClick={() => {
+                              stageRef.current = st;
+                              activeStageForTerrain = st;
+                              setCurrentStage(st);
+                              needsStaticRenderRef.current = true;
+                            }}
+                            className={`py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors ${
+                              selected
+                                ? 'bg-slate-800 text-white border-slate-800'
+                                : unlocked
+                                  ? 'bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-400 cursor-pointer'
+                                  : 'bg-slate-100 text-slate-400 border-slate-200/70 opacity-60 cursor-not-allowed'
+                            }`}
+                          >
+                            {unlocked ? st : <i className="fas fa-lock text-[10px]" aria-hidden="true"></i>}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => startStage(currentStage, carryOverLivesRef.current)}
                       className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
                     >
                       {t('Başla')}
@@ -3203,29 +3581,89 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 </div>
               )}
 
-              {/* Centered Game Over Overlay inside Fixed Canvas */}
+              {/* Stage Complete Overlay after GNSS Dismantling */}
+              {gameState === 'STAGE_COMPLETE' && (
+                <div className="absolute inset-0 bg-slate-900/25 flex items-center justify-center p-4">
+                  <div className="bg-white/95 border border-emerald-200 rounded-2xl shadow-xl px-5 py-4 max-w-[320px] w-full text-center">
+                    <div className="w-10 h-10 mx-auto rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center mb-2">
+                      <i className="fas fa-satellite-dish text-base" aria-hidden="true"></i>
+                    </div>
+                    <p className="text-sm font-black text-slate-900">
+                      {currentStage >= TOTAL_STAGES
+                        ? t('Tüm Bölümler Tamamlandı!')
+                        : `${t('Bölüm')} ${currentStage} ${t('Tamamlandı!')}`}
+                    </p>
+                    <p className="text-[11px] font-semibold text-emerald-700 mt-1">
+                      {t('GNSS alıcısı söküldü · +1 yedek can')}
+                    </p>
+                    <div className="flex items-center justify-center flex-wrap gap-2 text-xs text-slate-600 font-mono tabular-nums mt-2">
+                      <span>
+                        <strong className="text-slate-900">{STAGE_LENGTH_METERS} m</strong>
+                      </span>
+                      {lastPenaltyPoints > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-rose-600">-{lastPenaltyPoints}</span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 text-rose-600 font-bold">
+                        <i className="fas fa-heart text-[10px]" aria-hidden="true"></i>×{spareLives}
+                      </span>
+                    </div>
+                    {currentStage < TOTAL_STAGES ? (
+                      <button
+                        type="button"
+                        onClick={() => startStage((currentStage + 1) as StageNumber, spareLives)}
+                        className="mt-3 w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        {`${t('Sonraki Bölüm')} (${currentStage + 1}/${TOTAL_STAGES})`}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => startStage(1, 0)}
+                        className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        {t('Baştan Oyna')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Centered Game Over Overlay */}
               {gameState === 'GAME_OVER' && (
                 <div className="absolute inset-0 bg-slate-900/30 flex items-center justify-center p-4">
-                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-4 max-w-[290px] w-full text-center">
+                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-xl px-5 py-4 max-w-[300px] w-full text-center">
                     <p className="text-sm font-black text-slate-900">
                       {isNewRecord ? t('Yeni Rekor!') : getCrashLabel(crashReason)}
                     </p>
                     <div className="flex items-center justify-center gap-2 text-xs text-slate-600 font-mono tabular-nums mt-1.5">
                       <span>
-                        {t('Mesafe')}: <strong className="text-slate-900">{distance} m</strong>
+                        {t('Bölüm')} <strong className="text-slate-900">{currentStage}</strong>
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        {t('Rekor')}: <strong className="text-blue-600">{highScore} m</strong>
+                        <strong className="text-slate-900">{distance} / {STAGE_LENGTH_METERS} m</strong>
                       </span>
                     </div>
                     <button
                       type="button"
-                      onClick={resetAndStartGame}
+                      onClick={() => startStage(currentStage, carryOverLivesRef.current)}
                       className="mt-3 w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
                     >
-                      {t('Tekrar Oyna')}
+                      {t('Bölümü Tekrarla')}
                     </button>
+                    {currentStage > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => startStage(1, 0)}
+                        className="mt-1.5 w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {t("Bölüm 1'den Başla")}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

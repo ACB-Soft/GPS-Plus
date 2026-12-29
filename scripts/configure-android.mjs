@@ -262,6 +262,7 @@ import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final int SYSTEM_BAR_BG_COLOR = Color.parseColor("#e2e8f0");
+    private static final int GAME_SYSTEM_BAR_BG_COLOR = Color.parseColor("#1e293b");
     private static final int MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 
     private volatile String pendingFileJson = null;
@@ -465,6 +466,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        applySystemBarTheme(false);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         super.onDestroy();
     }
@@ -472,19 +474,36 @@ public class MainActivity extends BridgeActivity {
     private final class OrientationBridge {
         @JavascriptInterface
         public void setOrientation(String mode) {
-            final int target = "landscape".equalsIgnoreCase(mode)
+            final boolean useLandscape = "landscape".equalsIgnoreCase(mode);
+            final int target = useLandscape
                 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
-            runOnUiThread(() -> setRequestedOrientation(target));
+            runOnUiThread(() -> {
+                applySystemBarTheme(useLandscape);
+                setRequestedOrientation(target);
+            });
+        }
+    }
+
+    private void applySystemBarTheme(boolean useDarkGameBar) {
+        int bgColor = useDarkGameBar ? GAME_SYSTEM_BAR_BG_COLOR : SYSTEM_BAR_BG_COLOR;
+        final View decorView = getWindow().getDecorView();
+        decorView.setBackgroundColor(bgColor);
+        final View contentView = findViewById(android.R.id.content);
+        if (contentView != null) {
+            contentView.setBackgroundColor(bgColor);
+        }
+        getWindow().setStatusBarColor(bgColor);
+        getWindow().setNavigationBarColor(bgColor);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), decorView);
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(!useDarkGameBar);
+            controller.setAppearanceLightNavigationBars(!useDarkGameBar);
         }
     }
 
     private void applyLightSystemBarAppearance(View decorView) {
-        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), decorView);
-        if (controller != null) {
-            controller.setAppearanceLightStatusBars(true);
-            controller.setAppearanceLightNavigationBars(true);
-        }
+        applySystemBarTheme(false);
     }
 }
 `;

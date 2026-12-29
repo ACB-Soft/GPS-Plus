@@ -247,6 +247,9 @@ private final class OrientationMessageHandler: NSObject, WKScriptMessageHandler 
         AppDelegate.allowLandscape = useLandscape
 
         DispatchQueue.main.async {
+            self.window?.backgroundColor = useLandscape
+                ? UIColor(red: 30.0/255.0, green: 41.0/255.0, blue: 59.0/255.0, alpha: 1.0)
+                : UIColor(red: 226.0/255.0, green: 232.0/255.0, blue: 240.0/255.0, alpha: 1.0)
             let mask: UIInterfaceOrientationMask = useLandscape ? .landscapeRight : .portrait
             if #available(iOS 16.0, *) {
                 self.window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
