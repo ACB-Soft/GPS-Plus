@@ -93,7 +93,7 @@ const PENALTY_DEDUCTION = 25;
 
 // Responsive jump physics: crisp quick tap + brief hold for high/long jump
 const JUMP_INITIAL_VY = -425;
-const MAX_HOLD_TIME = 0.14;
+const MAX_HOLD_TIME = 0.155;
 const HOLD_ASCENT_GRAVITY = 340;
 const APEX_ASCENT_GRAVITY = 1520;
 const RELEASE_ASCENT_GRAVITY = 1950;
@@ -330,7 +330,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     sim.lastFeatureKind = chosenKind;
 
     if (chosenKind === 'pickup' || chosenKind === 'drone') {
-      baseX += isTurbo ? 26 : 46;
+      // Compensate for faster approach speed over wide/landscape travel distance
+      const extraRatio = chosenKind === 'pickup' ? 0.14 : 0.1;
+      const travelToPole = Math.max(0, startFromX - poleXRef.current);
+      const catchUpPadding = travelToPole * extraRatio;
+      baseX += Math.round(catchUpPadding) + (isTurbo ? 32 : 48);
     }
 
     switch (chosenKind) {
@@ -2255,12 +2259,20 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           sim.jumpBufferTimer = Math.max(0, sim.jumpBufferTimer - dt);
         }
 
+        const minMovingGap = Math.max(115, sim.speed * 0.42);
         for (let i = 0; i < sim.features.length; i++) {
           const f = sim.features[i];
-          if (f.kind === 'pickup') {
-            f.x -= dx * 1.14;
-          } else if (f.kind === 'drone') {
-            f.x -= dx * 1.1;
+          if (f.kind === 'pickup' || f.kind === 'drone') {
+            const speedMult = f.kind === 'pickup' ? 1.14 : 1.1;
+            const proposedX = f.x - dx * speedMult;
+            const prev = i > 0 ? sim.features[i - 1] : null;
+            if (prev) {
+              const minAllowedX = prev.x + prev.width + minMovingGap;
+              // Never let fast-moving pickup/drone eat the safe gap behind the previous obstacle
+              f.x = f.x <= minAllowedX ? f.x - dx : Math.max(proposedX, minAllowedX);
+            } else {
+              f.x = proposedX;
+            }
           } else {
             f.x -= dx;
           }
@@ -2450,7 +2462,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 }
               } else if (f.kind === 'pickup') {
                 const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                if (poleFootY > localY - f.height + 4) {
+                if (
+                  poleRight >= f.x + 5 &&
+                  poleLeft <= f.x + f.width - 5 &&
+                  poleFootY > localY - f.height + 6
+                ) {
                   hitImpact = 'life';
                   hitReason = 'pickup';
                 }
