@@ -13,7 +13,7 @@ import {
 } from '../utils/screenOrientation';
 
 type ActiveGame = 'hub' | 'runner' | 'split' | 'stakeout';
-type StageNumber = 1 | 2 | 3 | 4;
+type StageNumber = 1 | 2 | 3 | 4 | 5;
 type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'STAGE_DISMANTLING' | 'STAGE_COMPLETE' | 'GAME_OVER';
 type GapBucket = 'tight' | 'medium' | 'wide';
 type ImpactType = 'penalty' | 'life' | 'none';
@@ -91,18 +91,22 @@ const computePoleX = (logicalW: number): number =>
   Math.round(Math.max(88, Math.min(180, logicalW * 0.22)));
 
 const PX_PER_METER = 18;
-const TOTAL_STAGES = 4;
-const STAGE_LENGTH_METERS = 2000;
+const TOTAL_STAGES = 5;
+const ENDLESS_STAGE: StageNumber = 5;
+const isEndlessStage = (st: StageNumber): boolean => st === ENDLESS_STAGE;
+const STAGE_LENGTH_METERS = 1000;
 const STAGE_DISTANCE_PX = STAGE_LENGTH_METERS * PX_PER_METER;
+const ENDLESS_RAMP_DISTANCE_PX = 3500 * PX_PER_METER;
 const DISMANTLE_DURATION = 1.75;
 const FINISH_STOP_OFFSET = 32;
 const TIER_EXPERT_SCORE = 1000;
 
 const STAGE_SPEEDS: Record<StageNumber, { start: number; end: number; rolling: boolean }> = {
-  1: { start: 158, end: 205, rolling: false },
-  2: { start: 190, end: 245, rolling: true },
-  3: { start: 220, end: 285, rolling: true },
-  4: { start: 250, end: 335, rolling: true },
+  1: { start: 158, end: 202, rolling: false },
+  2: { start: 186, end: 238, rolling: true },
+  3: { start: 214, end: 274, rolling: true },
+  4: { start: 242, end: 318, rolling: true },
+  5: { start: 268, end: 360, rolling: true },
 };
 
 const PENALTY_DEDUCTION = 25;
@@ -129,7 +133,7 @@ const MAX_TOP_SCORES = 5;
 const MAX_UNLOCKED_STAGE_KEY = 'topo_contour_game_max_unlocked_stage';
 
 const loadLastStageScores = (): Record<StageNumber, number> => {
-  const empty: Record<StageNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const empty: Record<StageNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   try {
     const raw = safeStorage.getItem(LAST_STAGE_SCORES_KEY);
     if (raw) {
@@ -137,7 +141,7 @@ const loadLastStageScores = (): Record<StageNumber, number> => {
       if (parsed && typeof parsed === 'object') {
         ([1, 2, 3, 4] as StageNumber[]).forEach((st) => {
           const val = Math.floor(Number((parsed as Record<string, unknown>)[String(st)]) || 0);
-          empty[st] = val > 0 ? val : 0;
+          empty[st] = val > 0 ? Math.min(STAGE_LENGTH_METERS, val) : 0;
         });
       }
     }
@@ -186,6 +190,7 @@ const getPriorStagesTotal = (stage: StageNumber, scores: Record<StageNumber, num
 
 const normalizeStage = (val: unknown): StageNumber => {
   const n = Number(val);
+  if (n >= 5) return 5;
   if (n >= 4) return 4;
   if (n >= 3) return 3;
   if (n >= 2) return 2;
@@ -249,7 +254,9 @@ const getTerrainBaseY = (worldX: number): number => {
     return BASE_GROUND_Y;
   }
   const startBlend = Math.min(1, Math.max(0, worldX / 460));
-  const apronBlend = Math.min(1, Math.max(0, (STAGE_DISTANCE_PX - 260 - worldX) / 420));
+  const apronBlend = isEndlessStage(activeStageForTerrain)
+    ? 1
+    : Math.min(1, Math.max(0, (STAGE_DISTANCE_PX - 260 - worldX) / 420));
   const blend = startBlend * apronBlend;
   if (blend <= 0.001) {
     return BASE_GROUND_Y;
@@ -301,6 +308,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [currentStage, setCurrentStage] = useState<StageNumber>(1);
   const [maxUnlockedStage, setMaxUnlockedStage] = useState<StageNumber>(() => {
     const raw = parseInt(safeStorage.getItem(MAX_UNLOCKED_STAGE_KEY) || '1', 10);
+    if (raw >= 5) return 5;
     if (raw >= 4) return 4;
     if (raw >= 3) return 3;
     if (raw >= 2) return 2;
@@ -386,9 +394,13 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     const sim = simRef.current;
     const speed = sim.speed;
     const tier: StageNumber = stageRef.current;
-    const stageProgress = Math.min(1, Math.max(0, (sim.distancePx + startFromX) / STAGE_DISTANCE_PX));
+    const endless = isEndlessStage(tier);
+    const stageProgress = Math.min(
+      1,
+      Math.max(0, (sim.distancePx + startFromX) / (endless ? ENDLESS_RAMP_DISTANCE_PX : STAGE_DISTANCE_PX))
+    );
 
-    // Non-uniform spacing between terrain features; gradually tightens toward the end of each 2000m stage
+    // Non-uniform spacing between terrain features; gradually tightens toward stage end (or ramp in endless Stage 5)
     let chosenBucket: GapBucket;
     if (tier === 1) {
       const candidates: GapBucket[] = ['medium', 'wide'].filter((b) => b !== sim.lastGapBucket) as GapBucket[];
@@ -401,7 +413,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     }
     sim.lastGapBucket = chosenBucket;
 
-    const reactionSec = tier === 4 ? 0.44 - stageProgress * 0.08 : 0.46;
+    const reactionSec =
+      tier === 5 ? 0.42 - stageProgress * 0.08 : tier === 4 ? 0.44 - stageProgress * 0.06 : 0.46;
 
     const minSafeGap =
       tier === 1
@@ -423,8 +436,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
     let baseX = startFromX + gap;
 
-    // Keep the final approach apron clear so the GNSS pilye stands unobstructed
-    if (sim.distancePx + baseX > STAGE_DISTANCE_PX - 230) {
+    // Keep the final approach apron clear so the GNSS pilye stands unobstructed on Stages 1–4
+    if (!endless && sim.distancePx + baseX > STAGE_DISTANCE_PX - 230) {
       return;
     }
 
@@ -480,7 +493,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       const travelToPole = Math.max(0, startFromX - poleXRef.current);
       const catchUpPadding = travelToPole * extraRatio;
       baseX += Math.round(catchUpPadding) + 48;
-      if (sim.distancePx + baseX > STAGE_DISTANCE_PX - 250) {
+      if (!endless && sim.distancePx + baseX > STAGE_DISTANCE_PX - 250) {
         return;
       }
     }
@@ -763,13 +776,19 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       setShowLeaderboard(false);
       setConfirmResetLeaderboard(false);
       if (distanceTextRef.current) {
-        distanceTextRef.current.textContent = `0/${STAGE_LENGTH_METERS} m`;
+        distanceTextRef.current.textContent = isEndlessStage(targetStage)
+          ? '0 m · ∞'
+          : `0/${STAGE_LENGTH_METERS} m`;
       }
       if (scoreTextRef.current) {
         scoreTextRef.current.textContent = String(nextBaseTotal);
       }
       setSpareLives(livesToUse);
-      setPhaseNotice(`${tRef.current('Bölüm')} ${targetStage}/${TOTAL_STAGES} · ${STAGE_LENGTH_METERS} m`);
+      setPhaseNotice(
+        isEndlessStage(targetStage)
+          ? `${tRef.current('Bölüm')} ${targetStage}/${TOTAL_STAGES} · ${tRef.current('Sonsuz')} (∞)`
+          : `${tRef.current('Bölüm')} ${targetStage}/${TOTAL_STAGES} · ${STAGE_LENGTH_METERS} m`
+      );
       setIsNewRecord(false);
       setCrashReason('obstacle');
       needsStaticRenderRef.current = true;
@@ -780,7 +799,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   );
 
   const resetAndStartGame = useCallback(() => {
-    startStage(stageRef.current, carryOverLivesRef.current, stageStartTotalScoreRef.current);
+    startStage(1, 0, 0);
   }, [startStage]);
 
   const handleSaveRunScore = useCallback(
@@ -2621,9 +2640,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
       const poleX = poleXRef.current;
 
-      // Render the 2000m finish GNSS pilye monument whenever it enters view
+      // Render the 1000m finish GNSS pilye monument on Stages 1–4 whenever it enters view
       const pilyeScreenX = STAGE_DISTANCE_PX - sim.distancePx + poleX;
       if (
+        !isEndlessStage(stageRef.current) &&
         gameStateRef.current !== 'TITLE_MENU' &&
         pilyeScreenX > -60 &&
         pilyeScreenX < logicalW + 80
@@ -2774,16 +2794,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           }
         }
 
+        const endless = isEndlessStage(stageRef.current);
         const cfg = STAGE_SPEEDS[stageRef.current];
-        const stageProgress = Math.min(1, Math.max(0, sim.distancePx / STAGE_DISTANCE_PX));
+        const stageProgress = Math.min(
+          1,
+          Math.max(0, sim.distancePx / (endless ? ENDLESS_RAMP_DISTANCE_PX : STAGE_DISTANCE_PX))
+        );
         sim.speed = cfg.start + (cfg.end - cfg.start) * stageProgress;
 
         const dx = sim.speed * dt;
-        sim.distancePx = Math.min(STAGE_DISTANCE_PX - FINISH_STOP_OFFSET, sim.distancePx + dx);
+        sim.distancePx = endless
+          ? sim.distancePx + dx
+          : Math.min(STAGE_DISTANCE_PX - FINISH_STOP_OFFSET, sim.distancePx + dx);
         sim.groundScroll += dx;
         sim.runPhase += dt * (9.0 + (sim.speed - 158) * 0.025);
 
-        const nextWorldMeters = Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
+        const nextWorldMeters = endless
+          ? Math.floor(sim.distancePx / PX_PER_METER)
+          : Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
         const nextScore = Math.max(0, nextWorldMeters - sim.penaltyPoints);
         sim.peakScore = Math.max(sim.peakScore, nextScore);
         const poleX = poleXRef.current;
@@ -2793,15 +2821,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           sim.score = nextScore;
           sim.lastMilestone = nextWorldMeters;
           if (distanceTextRef.current) {
-            distanceTextRef.current.textContent = `${nextWorldMeters}/${STAGE_LENGTH_METERS} m`;
+            distanceTextRef.current.textContent = endless
+              ? `${nextWorldMeters} m · ∞`
+              : `${nextWorldMeters}/${STAGE_LENGTH_METERS} m`;
           }
           if (scoreTextRef.current) {
             scoreTextRef.current.textContent = String(stageStartTotalScoreRef.current + nextScore);
           }
         }
 
-        // Reached the GNSS pilye monument at 2000 m -> halt and dismantle the receiver
-        if (sim.distancePx >= STAGE_DISTANCE_PX - FINISH_STOP_OFFSET) {
+        // Reached the GNSS pilye monument at 1000 m on Stages 1–4 -> halt and dismantle the receiver
+        if (!endless && sim.distancePx >= STAGE_DISTANCE_PX - FINISH_STOP_OFFSET) {
           sim.isHolding = false;
           sim.poleVy = 0;
           sim.poleY = BASE_GROUND_Y;
@@ -3065,7 +3095,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
         if (hitImpact === 'penalty') {
           sim.penaltyPoints += PENALTY_DEDUCTION;
-          const curWorldMeters = Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
+          const curWorldMeters = isEndlessStage(stageRef.current)
+            ? Math.floor(sim.distancePx / PX_PER_METER)
+            : Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
           sim.score = Math.max(0, curWorldMeters - sim.penaltyPoints);
           if (scoreTextRef.current) {
             scoreTextRef.current.textContent = String(stageStartTotalScoreRef.current + sim.score);
@@ -3098,7 +3130,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             sim.isHolding = false;
             gameStateRef.current = 'GAME_OVER';
             needsStaticRenderRef.current = true;
-            const reachedMeters = Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
+            const reachedMeters = isEndlessStage(stageRef.current)
+              ? Math.floor(sim.distancePx / PX_PER_METER)
+              : Math.min(STAGE_LENGTH_METERS, Math.floor(sim.distancePx / PX_PER_METER));
             const stageFinalScore = Math.max(0, reachedMeters - sim.penaltyPoints);
             const runTotal = stageStartTotalScoreRef.current + stageFinalScore;
             sim.score = stageFinalScore;
@@ -3230,11 +3264,11 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 {activeGame === 'runner' ? (
                   <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-slate-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
                     <span className="text-amber-300 font-bold">
-                      B{currentStage}/{TOTAL_STAGES}
+                      {isEndlessStage(currentStage) ? `B${currentStage} (∞)` : `B${currentStage}/${TOTAL_STAGES}`}
                     </span>
                     <span aria-hidden="true">·</span>
                     <strong ref={distanceTextRef} className="text-white">
-                      {distance}/{STAGE_LENGTH_METERS} m
+                      {isEndlessStage(currentStage) ? `${distance} m · ∞` : `${distance}/${STAGE_LENGTH_METERS} m`}
                     </strong>
                     <span aria-hidden="true">·</span>
                     <span className="text-emerald-300">
@@ -3768,10 +3802,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => startStage(currentStage, carryOverLivesRef.current, stageStartTotalScoreRef.current)}
+                      onClick={() => startStage(1, 0, 0)}
                       className="mt-1.5 w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      {t('Bölümü Tekrarla')}
+                      {t("Bölüm 1'den Başla")}
                     </button>
                   </div>
                 </div>
@@ -3780,18 +3814,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
               {/* Centered Title Overlay with Stage Selector */}
               {gameState === 'TITLE_MENU' && !showLeaderboard && (
                 <div className="absolute inset-0 bg-slate-900/20 flex items-center justify-center p-3 pointer-events-none">
-                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-3.5 max-w-[330px] w-full max-h-[calc(100%-12px)] overflow-y-auto text-center pointer-events-auto">
+                  <div className="bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-5 py-3.5 max-w-[340px] w-full max-h-[calc(100%-12px)] overflow-y-auto text-center pointer-events-auto">
                     <p className="text-sm font-black text-slate-900">
-                      {t('Arazi Koşusu')} · {t('Bölüm')} {currentStage}/{TOTAL_STAGES}
+                      {t('Arazi Koşusu')} ·{' '}
+                      {isEndlessStage(currentStage)
+                        ? `${t('Bölüm')} 5 (∞)`
+                        : `${t('Bölüm')} ${currentStage}/${TOTAL_STAGES}`}
                     </p>
                     <p className="text-[11px] font-medium text-slate-600 mt-1 leading-relaxed">
-                      {t('2000 m sonundaki GNSS pilye noktasına ulaşıp alıcıyı sökün. Her bölüm sonunda +1 can kazanırsınız.')}
+                      {isEndlessStage(currentStage)
+                        ? t('5. bölüm sonsuzdur. Canlarınız bitene kadar koşup en yüksek puanı yapın.')
+                        : t('1000 m sonundaki GNSS pilye noktasına ulaşıp alıcıyı sökün (+1 can). 5. bölüm sonsuzdur.')}
                     </p>
 
-                    <div className="grid grid-cols-4 gap-1.5 mt-2.5">
-                      {([1, 2, 3, 4] as StageNumber[]).map((st) => {
+                    <div className="grid grid-cols-5 gap-1.5 mt-2.5">
+                      {([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
                         const unlocked = st <= maxUnlockedStage;
                         const selected = st === currentStage;
+                        const endlessBtn = isEndlessStage(st);
                         return (
                           <button
                             key={st}
@@ -3803,15 +3843,19 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                               setCurrentStage(st);
                               needsStaticRenderRef.current = true;
                             }}
+                            title={endlessBtn ? t('5. Bölüm · Sonsuz') : `${t('Bölüm')} ${st}`}
+                            aria-label={endlessBtn ? t('5. Bölüm · Sonsuz') : `${t('Bölüm')} ${st}`}
                             className={`py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors ${
                               selected
                                 ? 'bg-slate-800 text-white border-slate-800'
                                 : unlocked
-                                  ? 'bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-400 cursor-pointer'
+                                  ? endlessBtn
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:border-emerald-400 cursor-pointer'
+                                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-400 cursor-pointer'
                                   : 'bg-slate-100 text-slate-400 border-slate-200/70 opacity-60 cursor-not-allowed'
                             }`}
                           >
-                            {unlocked ? st : <i className="fas fa-lock text-[10px]" aria-hidden="true"></i>}
+                            {unlocked ? (endlessBtn ? '∞' : st) : <i className="fas fa-lock text-[10px]" aria-hidden="true"></i>}
                           </button>
                         );
                       })}
@@ -3941,7 +3985,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           }
                           className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
                         >
-                          {`${t('Sonraki Bölüm')} (${currentStage + 1}/${TOTAL_STAGES})`}
+                          {currentStage === 4
+                            ? `${t('Sonraki Bölüm')} (5 · ∞)`
+                            : `${t('Sonraki Bölüm')} (${currentStage + 1}/${TOTAL_STAGES})`}
                         </button>
                       ) : (
                         <button
@@ -3975,11 +4021,16 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     </p>
                     <div className="flex items-center justify-center gap-2 text-xs text-slate-600 font-mono tabular-nums mt-1">
                       <span>
-                        {t('Bölüm')} <strong className="text-slate-900">{currentStage}</strong>
+                        {t('Bölüm')}{' '}
+                        <strong className="text-slate-900">
+                          {isEndlessStage(currentStage) ? '5 (∞)' : currentStage}
+                        </strong>
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        <strong className="text-slate-900">{distance}/{STAGE_LENGTH_METERS} m</strong>
+                        <strong className="text-slate-900">
+                          {isEndlessStage(currentStage) ? `${distance} m` : `${distance}/${STAGE_LENGTH_METERS} m`}
+                        </strong>
                       </span>
                     </div>
                     <div className="mt-1.5 py-1 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tabular-nums text-slate-700">
@@ -4027,12 +4078,10 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     <div className="flex items-center gap-1.5 mt-2.5">
                       <button
                         type="button"
-                        onClick={() =>
-                          startStage(currentStage, carryOverLivesRef.current, stageStartTotalScoreRef.current)
-                        }
+                        onClick={() => startStage(1, 0, 0)}
                         className="flex-1 py-2.5 px-3 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
                       >
-                        {t('Bölümü Tekrarla')}
+                        {t("Bölüm 1'den Başla")}
                       </button>
                       <button
                         type="button"
@@ -4044,15 +4093,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         <i className="fas fa-trophy text-[11px] text-amber-600" aria-hidden="true"></i>
                       </button>
                     </div>
-                    {currentStage > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => startStage(1, 0, 0)}
-                        className="mt-1.5 w-full py-1.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        {t("Bölüm 1'den Başla")}
-                      </button>
-                    )}
                   </div>
                 </div>
               )}
@@ -4106,7 +4146,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                               {entry.name}
                             </span>
                             <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                              B{entry.stage}
+                              {isEndlessStage(entry.stage) ? 'B5∞' : `B${entry.stage}`}
                             </span>
                             <strong className="font-mono tabular-nums text-slate-900 shrink-0">
                               {entry.score}
