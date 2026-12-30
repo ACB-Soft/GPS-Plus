@@ -1,9 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { BRAND_NAME } from '../version';
 import { useLanguage } from '../utils/LanguageContext';
 import Modal from './Modal';
 import TopoContourGameModal from './TopoContourGameModal';
 import { lockGameLandscape } from '../utils/screenOrientation';
+
+type ShareBridgeTarget = {
+  AndroidShare?: {
+    share?: (title: string, text: string) => void;
+  };
+  webkit?: {
+    messageHandlers?: {
+      gpsplusShare?: {
+        postMessage?: (payload: { title: string; text: string }) => void;
+      };
+    };
+  };
+};
 
 interface Props {
   onStartCapture: () => void;
@@ -21,12 +35,26 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
   const [showLangMenu, setShowLangMenu] = useState(false);
   const [tempLanguage, setTempLanguage] = useState(language);
 
-  // PWA Install State
+  // PWA Install & Share State
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [isInstallable, setIsInstallable] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(false);
   const [isIosDevice, setIsIosDevice] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const shareFeedbackTimerRef = useRef<number | null>(null);
   const [showTopoGame, setShowTopoGame] = useState(false);
+
+  const showShareToast = (message: string) => {
+    setShareFeedback(message);
+    if (shareFeedbackTimerRef.current !== null) {
+      window.clearTimeout(shareFeedbackTimerRef.current);
+    }
+    shareFeedbackTimerRef.current = window.setTimeout(() => {
+      shareFeedbackTimerRef.current = null;
+      setShareFeedback(null);
+    }, 2400);
+  };
 
   useEffect(() => {
     // Detect iOS
@@ -34,40 +62,128 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
     const isIos = /iphone|ipad|ipod/.test(userAgent);
     setIsIosDevice(isIos);
 
-    // Check if already installed
-    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone;
-    
-    if (isStandalone) {
+    const standaloneMq = window.matchMedia?.('(display-mode: standalone)');
+    const isNative = Capacitor.isNativePlatform();
+    const isStandaloneNow = () =>
+      Boolean(standaloneMq?.matches) || Boolean((navigator as any).standalone);
+
+    if (isNative || isStandaloneNow()) {
+      setIsInstalled(true);
       setIsInstallable(false);
     } else if (isIos) {
       // iOS doesn't support beforeinstallprompt, but we can show manual instructions
       setIsInstallable(true);
     }
 
+    const handleDisplayModeChange = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        setIsInstalled(true);
+        setIsInstallable(false);
+        setDeferredPrompt(null);
+      }
+    };
+
     const handleBeforeInstallPrompt = (e: Event) => {
       // Prevent the mini-infobar from appearing on mobile
       e.preventDefault();
+      if (isNative || isStandaloneNow()) {
+        setIsInstalled(true);
+        setIsInstallable(false);
+        return;
+      }
       // Stash the event so it can be triggered later.
       setDeferredPrompt(e);
       // Update UI notify the user they can install the PWA
       setIsInstallable(true);
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-
     const handleAppInstalled = () => {
-      // Clear the deferredPrompt so it can be garbage collected
+      // Clear the deferredPrompt and switch the Install button into Share
       setDeferredPrompt(null);
       setIsInstallable(false);
+      setIsInstalled(true);
+      setShowInstallModal(false);
     };
 
+    standaloneMq?.addEventListener?.('change', handleDisplayModeChange);
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      if (shareFeedbackTimerRef.current !== null) {
+        window.clearTimeout(shareFeedbackTimerRef.current);
+      }
+      standaloneMq?.removeEventListener?.('change', handleDisplayModeChange);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
+
+  const handleShareApp = async () => {
+    const shareTitle = BRAND_NAME;
+    const shareBaseText = t("GPS Plus - Mobil cihazlar için konum belirleme ve harita uygulaması.");
+    const hasPublicUrl =
+      !Capacitor.isNativePlatform() &&
+      window.location.protocol.startsWith('http') &&
+      !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+    const shareUrl = hasPublicUrl ? `${window.location.origin}${window.location.pathname}` : '';
+    const combinedText = shareUrl ? `${shareBaseText}\n${shareUrl}` : shareBaseText;
+
+    const win = window as unknown as ShareBridgeTarget;
+    if (win.AndroidShare?.share) {
+      win.AndroidShare.share(shareTitle, combinedText);
+      return;
+    }
+
+    if (win.webkit?.messageHandlers?.gpsplusShare?.postMessage) {
+      win.webkit.messageHandlers.gpsplusShare.postMessage({ title: shareTitle, text: combinedText });
+      return;
+    }
+
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share(
+          shareUrl
+            ? { title: shareTitle, text: shareBaseText, url: shareUrl }
+            : { title: shareTitle, text: shareBaseText }
+        );
+        return;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    // Fallback: copy to clipboard
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(combinedText);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = combinedText;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      showShareToast(shareUrl ? t("Bağlantı kopyalandı") : t("Paylaşım metni kopyalandı"));
+    }
+  };
 
   const handleApplyLanguage = (newLang: any) => {
     setShowLangMenu(false);
@@ -158,16 +274,35 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
 
       {/* Ayarlar ve Yardım Butonları - Sağ Üst Köşe */}
       <div className="absolute top-6 right-8 z-20 flex gap-2.5 sm:gap-3">
-        {/* Uygulamayı Yükle Butonu */}
-        {isInstallable && (
-          <button 
+        {/* Uygulamayı Yükle / Paylaş Butonu */}
+        {isInstalled ? (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={handleShareApp}
+              className="w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center shadow-xl border border-blue-200 text-slate-600 active:scale-90 transition-all hover:bg-blue-100 group cursor-pointer animate-in fade-in duration-300"
+              title={t("Uygulamayı Paylaş")}
+              aria-label={t("Uygulamayı Paylaş")}
+            >
+              <i className="fas fa-share-nodes text-xl group-hover:text-blue-600 transition-colors"></i>
+            </button>
+            {shareFeedback && (
+              <div className="absolute right-0 top-14 px-3 py-1.5 bg-slate-800 text-white text-[11px] font-bold rounded-xl shadow-lg whitespace-nowrap animate-in fade-in duration-150 pointer-events-none">
+                {shareFeedback}
+              </div>
+            )}
+          </div>
+        ) : isInstallable ? (
+          <button
+            type="button"
             onClick={() => setShowInstallModal(true)}
             className="w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center shadow-xl border border-blue-200 text-slate-600 active:scale-90 transition-all hover:bg-blue-100 group cursor-pointer animate-in fade-in duration-300"
             title={t("Uygulamayı Yükle")}
+            aria-label={t("Uygulamayı Yükle")}
           >
             <i className="fas fa-download text-xl group-hover:text-blue-600 transition-colors"></i>
           </button>
-        )}
+        ) : null}
 
         {/* Arazi Koşusu Mini Oyunu Butonu */}
         <button
@@ -333,9 +468,7 @@ const Dashboard: React.FC<Props> = ({ onStartCapture, onStakeout, onShowList, on
             deferredPrompt.prompt();
             deferredPrompt.userChoice.then((choiceResult: any) => {
               if (choiceResult.outcome === 'accepted') {
-                console.log('User accepted the install prompt');
-              } else {
-                console.log('User dismissed the install prompt');
+                setIsInstalled(true);
               }
               setDeferredPrompt(null);
               setIsInstallable(false);

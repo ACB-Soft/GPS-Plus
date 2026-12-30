@@ -303,9 +303,10 @@ public class MainActivity extends BridgeActivity {
             ViewCompat.requestApplyInsets(contentView);
         }
 
-        // Attach orientation bridge so only the games modal can request landscape
+        // Attach orientation and share bridges
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().addJavascriptInterface(new OrientationBridge(), "AndroidOrientation");
+            getBridge().getWebView().addJavascriptInterface(new ShareBridge(), "AndroidShare");
         }
 
         // Route hardware/gesture Back button through WebView history (matches PWA popstate navigation)
@@ -481,6 +482,30 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> {
                 applySystemBarTheme(useLandscape);
                 setRequestedOrientation(target);
+            });
+        }
+    }
+
+    private final class ShareBridge {
+        @JavascriptInterface
+        public void share(String title, String text) {
+            final String safeTitle = title != null ? title : "";
+            final String safeText = text != null ? text : "";
+            if (safeText.isEmpty()) {
+                return;
+            }
+            runOnUiThread(() -> {
+                try {
+                    Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                    sendIntent.setType("text/plain");
+                    if (!safeTitle.isEmpty()) {
+                        sendIntent.putExtra(Intent.EXTRA_SUBJECT, safeTitle);
+                    }
+                    sendIntent.putExtra(Intent.EXTRA_TEXT, safeText);
+                    Intent chooser = Intent.createChooser(sendIntent, safeTitle.isEmpty() ? null : safeTitle);
+                    startActivity(chooser);
+                } catch (Throwable ignored) {
+                }
             });
         }
     }

@@ -265,6 +265,35 @@ private final class OrientationMessageHandler: NSObject, WKScriptMessageHandler 
     }
 }
 
+private final class ShareMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var window: UIWindow?
+
+    init(window: UIWindow?) {
+        self.window = window
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        let title = body["title"] as? String ?? ""
+        let text = body["text"] as? String ?? ""
+        guard !text.isEmpty else { return }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let root = self?.window?.rootViewController else { return }
+            let vc = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+            if !title.isEmpty {
+                vc.setValue(title, forKey: "subject")
+            }
+            if let pop = vc.popoverPresentationController {
+                pop.sourceView = root.view
+                pop.sourceRect = CGRect(x: root.view.bounds.midX, y: root.view.bounds.midY, width: 1, height: 1)
+                pop.permittedArrowDirections = []
+            }
+            root.present(vc, animated: true)
+        }
+    }
+}
+
 private final class NativeFileBridge {
     static let shared = NativeFileBridge()
     private let maxImportBytes = 25 * 1024 * 1024
@@ -342,6 +371,7 @@ private final class NativeFileBridge {
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var orientationHandler: OrientationMessageHandler?
+    private var shareHandler: ShareMessageHandler?
     private var orientationRegistered = false
     private var orientationRetryCount = 0
 
@@ -359,9 +389,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         let handler = OrientationMessageHandler(window: window)
         self.orientationHandler = handler
+        let share = ShareMessageHandler(window: window)
+        self.shareHandler = share
         let controller = webView.configuration.userContentController
         controller.removeScriptMessageHandler(forName: "gpsplusOrientation")
         controller.add(handler, name: "gpsplusOrientation")
+        controller.removeScriptMessageHandler(forName: "gpsplusShare")
+        controller.add(share, name: "gpsplusShare")
         orientationRegistered = true
     }
 
