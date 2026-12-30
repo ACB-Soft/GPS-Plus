@@ -13,7 +13,7 @@ import {
 } from '../utils/screenOrientation';
 
 type ActiveGame = 'hub' | 'runner' | 'split' | 'stakeout';
-type StageNumber = 1 | 2 | 3 | 4;
+type StageNumber = 1 | 2 | 3 | 4 | 5;
 type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'STAGE_DISMANTLING' | 'STAGE_COMPLETE' | 'GAME_OVER';
 type GapBucket = 'tight' | 'medium' | 'wide';
 type ImpactType = 'penalty' | 'life' | 'none';
@@ -32,20 +32,7 @@ type TerrainFeatureKind =
   | 'transformer'
   | 'pickup'
   | 'drone'
-  | 'excavator'
-  | 'wire_fence'
-  | 'rock_step'
-  | 'scree'
-  | 'spoil_mound'
-  | 'dump_truck'
-  | 'cone_barrier'
-  | 'concrete_form'
-  | 'concrete_mixer'
-  | 'material_pallet'
-  | 'rebar_stack'
-  | 'crane_load'
-  | 'road_roller'
-  | 'jersey_barrier';
+  | 'excavator';
 
 type CrashReason =
   | 'obstacle'
@@ -58,12 +45,6 @@ type CrashReason =
   | 'pickup'
   | 'bush'
   | 'wall'
-  | 'truck'
-  | 'mixer'
-  | 'roller'
-  | 'crane'
-  | 'rebar'
-  | 'barrier'
   | 'stumble';
 
 interface TerrainFeature {
@@ -122,91 +103,23 @@ const computePoleX = (logicalW: number): number =>
   Math.round(Math.max(88, Math.min(180, logicalW * 0.22)));
 
 const PX_PER_METER = 18;
-const TOTAL_STAGES = 4;
-const ENDLESS_STAGE: StageNumber = 4;
+const TOTAL_STAGES = 5;
+const ENDLESS_STAGE: StageNumber = 5;
 const isEndlessStage = (st: StageNumber): boolean => st === ENDLESS_STAGE;
 const STAGE_LENGTH_METERS = 1000;
 const STAGE_DISTANCE_PX = STAGE_LENGTH_METERS * PX_PER_METER;
 const ENDLESS_RAMP_DISTANCE_PX = 1600 * PX_PER_METER;
-const ENDLESS_OVERDRIVE_SPEED_MAX = 620;
+const ENDLESS_OVERDRIVE_SPEED_MAX = 860;
 const DISMANTLE_DURATION = 1.75;
 const FINISH_STOP_OFFSET = 32;
 const TIER_EXPERT_SCORE = 1000;
 
-type TempoPhase = 0 | 1 | 2 | 3;
-
-const STAGE_THEME_NAMES: Record<StageNumber, string> = {
-  1: 'Basit Engeller',
-  2: 'Sabit Tehlikeli Engeller',
-  3: 'Hareketli Engeller',
-  4: 'Sürekli Artan Hız · Sonsuz',
-};
-
-const STAGE_SPEEDS: Record<
-  StageNumber,
-  { start: number; end: number; peak: number; rolling: boolean }
-> = {
-  1: { start: 180, end: 215, peak: 228, rolling: false },
-  2: { start: 215, end: 255, peak: 272, rolling: true },
-  3: { start: 255, end: 300, peak: 320, rolling: true },
-  4: { start: 300, end: 425, peak: 455, rolling: true },
-};
-
-const smoothstep01 = (v: number): number => {
-  const c = Math.min(1, Math.max(0, v));
-  return c * c * (3 - 2 * c);
-};
-
-// Continuous wavy within-stage tempo curve (0–250m Giriş, 250–650m Yükseliş, 650–900m Doruk, 900–1000m Final Düzlüğü).
-// Each stage ends exactly at the next stage's starting speed for seamless progression.
-const getStageTempoSpeed = (
-  stage: StageNumber,
-  distancePx: number
-): { speed: number; phase: TempoPhase; endlessPressure: number } => {
-  const cfg = STAGE_SPEEDS[stage];
-  if (isEndlessStage(stage)) {
-    const endlessMeters = Math.max(0, distancePx / PX_PER_METER);
-    const endlessPressure = Math.min(1, Math.max(0, (endlessMeters - 1400) / 2200));
-    const rampMeters = ENDLESS_RAMP_DISTANCE_PX / PX_PER_METER;
-    const baseSpeed =
-      endlessMeters <= rampMeters
-        ? cfg.start + (cfg.end - cfg.start) * (endlessMeters / rampMeters)
-        : Math.min(
-            ENDLESS_OVERDRIVE_SPEED_MAX,
-            cfg.end + (endlessMeters - rampMeters) * 0.11
-          );
-    // 500 m wave cycle starting cleanly at 0 so Stage 4 -> Stage 5 handoff is exact
-    const waveCycle = (endlessMeters % 500) / 500;
-    const waveEnvelope = Math.min(1, endlessMeters / 120);
-    const waveAmp = (cfg.peak - cfg.end) * 0.65 + endlessPressure * 14;
-    const waveBoost = Math.pow(Math.sin(waveCycle * Math.PI), 2) * waveAmp * waveEnvelope;
-    const wavePhase: TempoPhase = waveCycle < 0.2 ? 0 : waveCycle < 0.45 ? 1 : waveCycle < 0.8 ? 2 : 3;
-    return {
-      speed: Math.min(ENDLESS_OVERDRIVE_SPEED_MAX, baseSpeed + waveBoost),
-      phase: wavePhase,
-      endlessPressure,
-    };
-  }
-
-  const progress = Math.min(1, Math.max(0, distancePx / STAGE_DISTANCE_PX));
-  const introTop = cfg.start + (cfg.end - cfg.start) * 0.28;
-  const crestBase = cfg.end + (cfg.peak - cfg.end) * 0.25;
-
-  if (progress < 0.25) {
-    const e = smoothstep01(progress / 0.25);
-    return { speed: cfg.start + (introTop - cfg.start) * e, phase: 0, endlessPressure: 0 };
-  }
-  if (progress < 0.65) {
-    const e = smoothstep01((progress - 0.25) / 0.4);
-    return { speed: introTop + (crestBase - introTop) * e, phase: 1, endlessPressure: 0 };
-  }
-  if (progress < 0.9) {
-    const u = (progress - 0.65) / 0.25;
-    const surge = Math.sin(u * Math.PI);
-    return { speed: crestBase + (cfg.peak - crestBase) * surge, phase: 2, endlessPressure: 0 };
-  }
-  const e = smoothstep01((progress - 0.9) / 0.1);
-  return { speed: crestBase + (cfg.end - crestBase) * e, phase: 3, endlessPressure: 0 };
+const STAGE_SPEEDS: Record<StageNumber, { start: number; end: number; rolling: boolean }> = {
+  1: { start: 200, end: 265, rolling: false },
+  2: { start: 245, end: 325, rolling: true },
+  3: { start: 285, end: 385, rolling: true },
+  4: { start: 330, end: 455, rolling: true },
+  5: { start: 375, end: 560, rolling: true },
 };
 
 const PENALTY_DEDUCTION = 25;
@@ -235,13 +148,13 @@ const MAX_TOP_SCORES = 5;
 const MAX_UNLOCKED_STAGE_KEY = 'topo_contour_game_max_unlocked_stage';
 
 const loadLastStageScores = (): Record<StageNumber, number> => {
-  const empty: Record<StageNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const empty: Record<StageNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   try {
     const raw = safeStorage.getItem(LAST_STAGE_SCORES_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        ([1, 2, 3] as StageNumber[]).forEach((st) => {
+        ([1, 2, 3, 4] as StageNumber[]).forEach((st) => {
           const val = Math.floor(Number((parsed as Record<string, unknown>)[String(st)]) || 0);
           empty[st] = val > 0 ? Math.min(STAGE_LENGTH_METERS, val) : 0;
         });
@@ -292,6 +205,7 @@ const getPriorStagesTotal = (stage: StageNumber, scores: Record<StageNumber, num
 
 const normalizeStage = (val: unknown): StageNumber => {
   const n = Number(val);
+  if (n >= 5) return 5;
   if (n >= 4) return 4;
   if (n >= 3) return 3;
   if (n >= 2) return 2;
@@ -362,14 +276,7 @@ const getTerrainBaseY = (worldX: number): number => {
   if (blend <= 0.001) {
     return BASE_GROUND_Y;
   }
-  // Distinct terrain relief: flat meadow (B1), rolling site (B2), gentle active site (B3), highway/tunnel endless (B4)
-  const ampScale =
-    activeStageForTerrain === 2
-      ? 1.05
-      : activeStageForTerrain === 3
-        ? 0.55
-        : 0.72;
-  const wave = (Math.sin(worldX * 0.0046) * 22 + Math.sin(worldX * 0.0108) * 9) * ampScale;
+  const wave = Math.sin(worldX * 0.0046) * 22 + Math.sin(worldX * 0.0108) * 9;
   return BASE_GROUND_Y - wave * blend;
 };
 
@@ -416,6 +323,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [currentStage, setCurrentStage] = useState<StageNumber>(1);
   const [maxUnlockedStage, setMaxUnlockedStage] = useState<StageNumber>(() => {
     const raw = parseInt(safeStorage.getItem(MAX_UNLOCKED_STAGE_KEY) || '1', 10);
+    if (raw >= 5) return 5;
     if (raw >= 4) return 4;
     if (raw >= 3) return 3;
     if (raw >= 2) return 2;
@@ -487,9 +395,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     noticeTimer: 0,
     dismantleTimer: 0,
     floatingPenalty: null as FloatingPenalty | null,
-    speed: 200,
-    tempoPhase: 0 as TempoPhase,
-    lastEndlessWaveIndex: 0,
+    speed: 158,
     runPhase: 0,
     animTime: 0,
     features: [] as TerrainFeature[],
@@ -523,7 +429,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     const airPaceScale = getAirPaceScale(speed);
     const speedOverPace = speed / airPaceScale;
 
-    // Non-uniform spacing across 4 stages (B1 calm, B2 static hazards, B3 moving hazards, B4 endless ramp)
+    // Non-uniform spacing between terrain features; tightens rapidly across stages and eliminates wide breaks deep in Stage 5
     let chosenBucket: GapBucket;
     if (tier === 1) {
       const candidates: GapBucket[] = ['medium', 'wide'].filter((b) => b !== sim.lastGapBucket) as GapBucket[];
@@ -536,17 +442,26 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     } else if (tier === 3) {
       const roll = Math.random();
       chosenBucket =
-        roll < 0.34 + stageProgress * 0.14
+        roll < 0.36 + stageProgress * 0.14
           ? 'tight'
-          : roll < 0.88
+          : roll < 0.84
+            ? 'medium'
+            : 'wide';
+    } else if (tier === 4) {
+      const roll = Math.random();
+      const wideCutoff = stageProgress < 0.5 ? 0.92 : 1.0;
+      chosenBucket =
+        roll < 0.44 + stageProgress * 0.16
+          ? 'tight'
+          : roll < wideCutoff
             ? 'medium'
             : 'wide';
     } else {
       const roll = Math.random();
-      if (endlessMetersAhead < 250 && roll > 0.9) {
+      if (endlessMetersAhead < 250 && roll > 0.92) {
         chosenBucket = 'wide';
       } else {
-        const tightChance = Math.min(0.76, 0.44 + stageProgress * 0.18 + endlessPressure * 0.14);
+        const tightChance = Math.min(0.76, 0.48 + stageProgress * 0.16 + endlessPressure * 0.12);
         chosenBucket = roll < tightChance ? 'tight' : 'medium';
       }
     }
@@ -556,10 +471,12 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       tier === 1
         ? Math.max(135, speed * 0.62)
         : tier === 2
-          ? Math.max(118, speedOverPace * 0.47)
+          ? Math.max(118, speedOverPace * 0.48)
           : tier === 3
-            ? Math.max(112, speedOverPace * 0.43)
-            : Math.max(92, speedOverPace * (0.37 - stageProgress * 0.06 - endlessPressure * 0.04));
+            ? Math.max(110, speedOverPace * 0.41)
+            : tier === 4
+              ? Math.max(104, speedOverPace * (0.38 - stageProgress * 0.05))
+              : Math.max(88, speedOverPace * (0.35 - stageProgress * 0.07 - endlessPressure * 0.04));
 
     let gap = minSafeGap;
     if (chosenBucket === 'tight') {
@@ -567,7 +484,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       gap = minSafeGap + Math.random() * tightJitter;
     } else if (chosenBucket === 'medium') {
       const medBase =
-        tier === 1 ? 40 : tier === 2 ? 42 : tier === 3 ? 36 : Math.max(20, 32 - endlessPressure * 10);
+        tier === 1 ? 40 : tier === 2 ? 42 : tier === 3 ? 34 : Math.max(20, 32 - endlessPressure * 10);
       const medSpan =
         tier === 1 ? 56 : tier === 2 ? 48 : tier === 3 ? 42 : Math.max(22, 38 - endlessPressure * 12);
       gap = minSafeGap + medBase + Math.random() * medSpan;
@@ -577,117 +494,63 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
     let baseX = startFromX + gap;
 
-    // Keep the final approach apron clear so the GNSS pilye stands unobstructed on Stages 1–3
+    // Keep the final approach apron clear so the GNSS pilye stands unobstructed on Stages 1–4
     if (!endless && sim.distancePx + baseX > STAGE_DISTANCE_PX - 230) {
       return;
     }
 
     let chosenKind: TerrainFeatureKind;
     if (tier === 1) {
-      // Bölüm 1: Basit Engeller — ALL non-life-loss (penalty) obstacles with visible names
-      const pool: TerrainFeatureKind[] = [
-        'ridge',
-        'creek',
-        'stake',
-        'mud',
-        'rock',
-        'log',
-        'bush',
-        'wire_fence',
-        'scree',
-        'spoil_mound',
-        'cone_barrier',
-        'material_pallet',
-      ];
+      // Tier 1 (Bölüm 1): ALL non-life-loss (penalty) obstacles
+      const pool: TerrainFeatureKind[] = ['ridge', 'stake', 'creek', 'mud', 'rock', 'log', 'bush'];
       const kindCandidates = pool.filter((k) => k !== sim.lastFeatureKind);
       chosenKind = kindCandidates[Math.floor(Math.random() * kindCandidates.length)];
     } else if (tier === 2) {
-      // Bölüm 2: Sabit Tehlikeli Engeller (can kaybı) + ara sıra basit engeller
-      const penaltyPool: TerrainFeatureKind[] = ['rock', 'log', 'mud', 'bush', 'stake', 'wire_fence', 'scree', 'cone_barrier'];
+      // Tier 2 (Bölüm 2): Sloped terrain, big/small ridges & creeks (lethal), plus all penalty obstacles
+      const pool: TerrainFeatureKind[] = ['ridge', 'creek', 'ridge', 'creek', 'stake', 'mud', 'rock', 'log', 'bush'];
+      const kindCandidates = pool.filter((k) => k !== sim.lastFeatureKind);
+      chosenKind = kindCandidates[Math.floor(Math.random() * kindCandidates.length)];
+    } else if (tier === 3) {
+      // Tier 3 (Bölüm 3): Unlocks excavation, wall, manhole, transformer alongside all penalty obstacles
+      const penaltyPool: TerrainFeatureKind[] = ['stake', 'mud', 'rock', 'log', 'bush'];
       const hazardPool: TerrainFeatureKind[] = [
         'ridge',
         'creek',
-        'rock_step',
         'excavation',
         'retaining_wall',
-        'concrete_form',
         'manhole',
         'transformer',
-        'rebar_stack',
-        'jersey_barrier',
-        'spoil_mound',
       ];
-      const useHazard = Math.random() < 0.72 + stageProgress * 0.08;
+      const useHazard = Math.random() < 0.68 + stageProgress * 0.1;
       const pool = useHazard ? hazardPool : penaltyPool;
       const kindCandidates = pool.filter((k) => k !== sim.lastFeatureKind);
       chosenKind = kindCandidates[Math.floor(Math.random() * kindCandidates.length)] ?? hazardPool[0];
-    } else if (tier === 3) {
-      // Bölüm 3: Hareketli Engeller (~%72) + ritim için sabit/ceza engeller (~%28)
-      const movingPool: TerrainFeatureKind[] = [
-        'excavator',
-        'pickup',
-        'dump_truck',
-        'concrete_mixer',
-        'road_roller',
-        'drone',
-        'crane_load',
-      ];
-      const supportPool: TerrainFeatureKind[] = [
-        'jersey_barrier',
-        'concrete_form',
-        'rebar_stack',
-        'cone_barrier',
-        'material_pallet',
-        'excavation',
-      ];
-      const useMoving = Math.random() < 0.72;
-      const pool = useMoving ? movingPool : supportPool;
-      const kindCandidates = pool.filter((k) => k !== sim.lastFeatureKind);
-      chosenKind = kindCandidates[Math.floor(Math.random() * kindCandidates.length)] ?? movingPool[0];
     } else {
-      // Bölüm 4 (∞): Sürekli Artan Hız — Tüm engellerin dengeli karışımı
-      const penaltyPool: TerrainFeatureKind[] = ['cone_barrier', 'material_pallet', 'rock', 'scree', 'wire_fence', 'mud'];
+      // Tier 4 & Stage 5 (∞): Heavily favor lethal hazards over penalty obstacles so runs genuinely challenge players
+      const penaltyPool: TerrainFeatureKind[] = ['stake', 'mud', 'rock', 'log', 'bush'];
       const hazardPool: TerrainFeatureKind[] = [
         'ridge',
         'creek',
-        'rock_step',
         'excavation',
         'retaining_wall',
-        'concrete_form',
         'manhole',
         'transformer',
-        'rebar_stack',
-        'jersey_barrier',
-        'spoil_mound',
-        'excavator',
         'pickup',
-        'dump_truck',
-        'concrete_mixer',
-        'road_roller',
         'drone',
-        'crane_load',
+        'excavator',
       ];
-      const hazardChance = Math.min(0.9, 0.78 + stageProgress * 0.07 + endlessPressure * 0.05);
+      const hazardChance = endless
+        ? Math.min(0.92, 0.78 + stageProgress * 0.08 + endlessPressure * 0.06)
+        : 0.72 + stageProgress * 0.08;
       const pool = Math.random() < hazardChance ? hazardPool : penaltyPool;
       const kindCandidates = pool.filter((k) => k !== sim.lastFeatureKind);
       chosenKind = kindCandidates[Math.floor(Math.random() * kindCandidates.length)] ?? hazardPool[0];
     }
     sim.lastFeatureKind = chosenKind;
 
-    if (
-      chosenKind === 'pickup' ||
-      chosenKind === 'drone' ||
-      chosenKind === 'dump_truck' ||
-      chosenKind === 'concrete_mixer' ||
-      chosenKind === 'road_roller'
-    ) {
+    if (chosenKind === 'pickup' || chosenKind === 'drone') {
       // Compensate for faster approach speed over wide/landscape travel distance
-      const extraRatio =
-        chosenKind === 'pickup'
-          ? endless ? 0.18 : 0.16
-          : chosenKind === 'drone'
-            ? endless ? 0.13 : 0.12
-            : 0.1;
+      const extraRatio = chosenKind === 'pickup' ? (endless ? 0.18 : 0.16) : endless ? 0.13 : 0.12;
       const travelToPole = Math.max(0, startFromX - poleXRef.current);
       const catchUpPadding = travelToPole * extraRatio;
       baseX += Math.round(catchUpPadding) + (endless ? 38 : 44);
@@ -698,8 +561,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
     switch (chosenKind) {
       case 'ridge': {
-        // Tier 1: always small penalty hill. Tier 2: always tall lethal hill. Tier 4 (∞): mostly tall lethal hill.
-        const smallChance = tier === 1 ? 1 : tier === 2 ? 0 : Math.max(0.1, 0.22 - endlessPressure * 0.12);
+        // Tier 1: always small penalty hill (<28). Tier 2+: mix of small penalty hill and big/plateau life-loss hill
+        const smallChance = tier === 1 ? 1 : endless ? Math.max(0.1, 0.22 - endlessPressure * 0.12) : 0.28;
         const isSmall = Math.random() < smallChance;
         if (isSmall) {
           const h = 17 + Math.random() * 7;
@@ -743,7 +606,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       }
       case 'creek': {
         const smallCreekChance =
-          tier === 1 ? 1 : tier === 2 ? 0 : Math.max(0.1, 0.22 - endlessPressure * 0.12);
+          tier === 1 ? 1 : endless ? Math.max(0.1, 0.22 - endlessPressure * 0.12) : 0.3;
         const isSmallCreek = Math.random() < smallCreekChance;
         if (isSmallCreek) {
           const w = 42 + Math.random() * 14;
@@ -911,166 +774,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         });
         break;
       }
-      case 'wire_fence': {
-        sim.features.push({
-          kind: 'wire_fence',
-          impactType: 'penalty',
-          x: baseX,
-          width: 34 + Math.random() * 14,
-          height: 20 + Math.random() * 4,
-          plateauRatio: 0,
-          label: 'Arazi Çiti',
-        });
-        break;
-      }
-      case 'rock_step': {
-        sim.features.push({
-          kind: 'rock_step',
-          impactType: 'life',
-          x: baseX,
-          width: 66 + Math.random() * 24,
-          height: 24 + Math.random() * 6,
-          plateauRatio: 0,
-          label: 'Kaya Basamağı',
-        });
-        break;
-      }
-      case 'scree': {
-        sim.features.push({
-          kind: 'scree',
-          impactType: 'penalty',
-          x: baseX,
-          width: 48 + Math.random() * 20,
-          height: 12 + Math.random() * 3,
-          plateauRatio: 0,
-          label: 'Taş Döküntüsü',
-        });
-        break;
-      }
-      case 'spoil_mound': {
-        const isSmallMound = tier === 1;
-        sim.features.push({
-          kind: 'spoil_mound',
-          impactType: isSmallMound ? 'penalty' : 'life',
-          x: baseX,
-          width: isSmallMound ? 46 + Math.random() * 14 : 74 + Math.random() * 24,
-          height: isSmallMound ? 18 + Math.random() * 5 : 32 + Math.random() * 10,
-          plateauRatio: 0.34,
-          label: isSmallMound ? 'Dolgu Yığını' : 'Hafriyat Tepesi',
-        });
-        break;
-      }
-      case 'dump_truck': {
-        sim.features.push({
-          kind: 'dump_truck',
-          impactType: 'life',
-          x: baseX,
-          width: 66,
-          height: 29,
-          plateauRatio: 0,
-          label: 'Damperli Kamyon',
-        });
-        break;
-      }
-      case 'cone_barrier': {
-        sim.features.push({
-          kind: 'cone_barrier',
-          impactType: 'penalty',
-          x: baseX,
-          width: 34 + Math.random() * 10,
-          height: 18 + Math.random() * 3,
-          plateauRatio: 0,
-          label: 'İkaz Bariyeri',
-        });
-        break;
-      }
-      case 'concrete_form': {
-        sim.features.push({
-          kind: 'concrete_form',
-          impactType: 'life',
-          x: baseX,
-          width: 58 + Math.random() * 22,
-          height: 23 + Math.random() * 5,
-          plateauRatio: 0,
-          label: 'Beton Kalıp',
-        });
-        break;
-      }
-      case 'concrete_mixer': {
-        sim.features.push({
-          kind: 'concrete_mixer',
-          impactType: 'life',
-          x: baseX,
-          width: 68,
-          height: 31,
-          plateauRatio: 0,
-          label: 'Beton Mikseri',
-        });
-        break;
-      }
-      case 'material_pallet': {
-        sim.features.push({
-          kind: 'material_pallet',
-          impactType: 'penalty',
-          x: baseX,
-          width: 36 + Math.random() * 12,
-          height: 19 + Math.random() * 4,
-          plateauRatio: 0,
-          label: 'Tuğla Paleti',
-        });
-        break;
-      }
-      case 'rebar_stack': {
-        sim.features.push({
-          kind: 'rebar_stack',
-          impactType: 'life',
-          x: baseX,
-          width: 54 + Math.random() * 16,
-          height: 22 + Math.random() * 5,
-          plateauRatio: 0,
-          label: 'Demir Donatı',
-        });
-        break;
-      }
-      case 'crane_load': {
-        const isOverheadLoad = Math.random() < 0.42;
-        sim.features.push({
-          kind: 'crane_load',
-          impactType: 'life',
-          x: baseX,
-          width: 44,
-          height: 16,
-          plateauRatio: 0,
-          droneHoverHeight: isOverheadLoad ? 64 : 21 + Math.random() * 6,
-          droneIsOverhead: isOverheadLoad,
-          label: 'Vinç Yükü',
-        });
-        break;
-      }
-      case 'road_roller': {
-        sim.features.push({
-          kind: 'road_roller',
-          impactType: 'life',
-          x: baseX,
-          width: 60,
-          height: 28,
-          plateauRatio: 0,
-          label: 'Asfalt Silindiri',
-        });
-        break;
-      }
-      case 'jersey_barrier': {
-        sim.features.push({
-          kind: 'jersey_barrier',
-          impactType: 'life',
-          x: baseX,
-          width: 40 + Math.random() * 14,
-          height: 23 + Math.random() * 5,
-          plateauRatio: 0,
-          label: 'Yol Bariyeri',
-        });
-        break;
-      }
     }
   }, []);
 
@@ -1115,8 +818,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       sim.dismantleTimer = 0;
       sim.floatingPenalty = null;
       sim.speed = cfg.start;
-      sim.tempoPhase = 0;
-      sim.lastEndlessWaveIndex = 0;
       sim.runPhase = 0;
       sim.features = [];
       sim.lastFeatureKind = 'ridge';
@@ -1155,7 +856,9 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       }
       setSpareLives(livesToUse);
       setPhaseNotice(
-        `${tRef.current('Bölüm')} ${targetStage}/${TOTAL_STAGES} · ${tRef.current(STAGE_THEME_NAMES[targetStage])}`
+        isEndlessStage(targetStage)
+          ? `${tRef.current('Bölüm')} ${targetStage}/${TOTAL_STAGES} · ${tRef.current('Sonsuz')} (∞)`
+          : `${tRef.current('Bölüm')} ${targetStage}/${TOTAL_STAGES} · ${STAGE_LENGTH_METERS} m`
       );
       setIsNewRecord(false);
       setCrashReason('obstacle');
@@ -1557,46 +1260,20 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('resize', syncCanvasMetrics);
 
-    // Pre-cached per-stage biome gradients (zero per-frame gradient allocations)
-    const stageSkyGrads: Partial<Record<StageNumber, CanvasGradient>> = {};
-    const stageSoilGrads: Partial<Record<StageNumber, CanvasGradient>> = {};
-    const endlessCycleSkyGrads: CanvasGradient[] = [];
-    const buildSkyGrad = (top: string, mid: string, bot: string) => {
-      const g = cachedCtx!.createLinearGradient(0, 0, 0, BASE_GROUND_Y + 12);
-      g.addColorStop(0, top);
-      g.addColorStop(0.58, mid);
-      g.addColorStop(1, bot);
-      return g;
-    };
-    const buildSoilGrad = (c0: string, c1: string, c2: string, c3: string) => {
-      const g = cachedCtx!.createLinearGradient(0, BASE_GROUND_Y - 22, 0, LOGICAL_H);
-      g.addColorStop(0, c0);
-      g.addColorStop(0.32, c1);
-      g.addColorStop(0.7, c2);
-      g.addColorStop(1, c3);
-      return g;
-    };
+    // Pre-cached resources to eliminate per-frame allocations & text shaping stalls
+    let cachedSkyGrad: CanvasGradient | null = null;
+    let cachedSoilGrad: CanvasGradient | null = null;
     if (cachedCtx) {
-      // B1: Basit Engeller (Clear morning meadow)
-      stageSkyGrads[1] = buildSkyGrad('#BFDBF2', '#DCECF8', '#EFF5EF');
-      stageSoilGrads[1] = buildSoilGrad('#C8BA9F', '#B3A287', '#94836B', '#756654');
-      // B2: Sabit Tehlikeli Engeller (Crisp highland earthworks)
-      stageSkyGrads[2] = buildSkyGrad('#9BC4DE', '#D2E2EC', '#EEF0E6');
-      stageSoilGrads[2] = buildSoilGrad('#B89A78', '#997C5E', '#785E45', '#584330');
-      // B3: Hareketli Engeller (Active urban construction afternoon)
-      stageSkyGrads[3] = buildSkyGrad('#A7CBE6', '#DAE8F2', '#EFF1F3');
-      stageSoilGrads[3] = buildSoilGrad('#9CA3AF', '#818A96', '#646D79', '#474F59');
-      // B4: Sürekli Artan Hız · Sonsuz (Highway & tunnel with dynamic sky cycle)
-      stageSkyGrads[4] = buildSkyGrad('#8BB3D6', '#C9DDEA', '#E5E7EB');
-      stageSoilGrads[4] = buildSoilGrad('#5B626B', '#454C54', '#333940', '#23282E');
+      cachedSkyGrad = cachedCtx.createLinearGradient(0, 0, 0, BASE_GROUND_Y + 12);
+      cachedSkyGrad.addColorStop(0, '#BFDBF2');
+      cachedSkyGrad.addColorStop(0.58, '#DCECF8');
+      cachedSkyGrad.addColorStop(1, '#EFF5EF');
 
-      // Endless Stage 4 time-of-day sky cycle (every 500 m)
-      endlessCycleSkyGrads.push(
-        buildSkyGrad('#8BB3D6', '#C9DDEA', '#E5E7EB'), // Morning highway
-        buildSkyGrad('#6E8AB8', '#E0A882', '#F8D4AE'), // Golden sunset
-        buildSkyGrad('#3B4B75', '#8E6D99', '#D99B7F'), // Dusk
-        buildSkyGrad('#151D33', '#263554', '#3B4C6B')  // Night shift
-      );
+      cachedSoilGrad = cachedCtx.createLinearGradient(0, BASE_GROUND_Y - 22, 0, LOGICAL_H);
+      cachedSoilGrad.addColorStop(0, '#C8BA9F');
+      cachedSoilGrad.addColorStop(0.32, '#B3A287');
+      cachedSoilGrad.addColorStop(0.7, '#94836B');
+      cachedSoilGrad.addColorStop(1, '#756654');
     }
 
     const nameMetricsCache = new Map<string, { text: string; width: number }>();
@@ -1648,11 +1325,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           if (!allowPitSafety && screenX > f.x + 14 && screenX < f.x + f.width - 5) {
             return { groundY: null, slopeTilt: 0 };
           }
-        } else if (
-          f.kind === 'retaining_wall' ||
-          f.kind === 'rock_step' ||
-          f.kind === 'concrete_form'
-        ) {
+        } else if (f.kind === 'retaining_wall') {
           if (screenX >= f.x + 2 && screenX <= f.x + f.width - 2) {
             const wallTopY = baseY - f.height;
             if (poleBottomY <= wallTopY + 7) {
@@ -1903,7 +1576,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       rawName: string,
       isPenalty: boolean
     ) => {
-      const hideNames = stageRef.current >= 2 || simRef.current.peakScore >= TIER_EXPERT_SCORE;
+      const hideNames = simRef.current.peakScore >= TIER_EXPERT_SCORE;
       if (hideNames && !isPenalty) return;
 
       const showName = !hideNames;
@@ -3336,624 +3009,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.restore();
     };
 
-    // === 14 NEW THEMED OBSTACLE RENDERERS ===
-
-    const drawWireFence = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const yL = getTerrainBaseY(distancePx + x + 3);
-      const yR = getTerrainBaseY(distancePx + x + w - 3);
-      const midBaseY = (yL + yR) / 2;
-
-      ctx.fillStyle = 'rgba(42, 54, 34, 0.16)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2, midBaseY + 1, w * 0.48, 2.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Tensioned double steel wires
-      ctx.strokeStyle = '#64748B';
-      ctx.lineWidth = 1.2;
-      for (const ratio of [0.38, 0.72]) {
-        const wyL = yL - h * ratio;
-        const wyR = yR - h * ratio;
-        ctx.beginPath();
-        ctx.moveTo(x + 3, wyL);
-        ctx.lineTo(x + w - 3, wyR);
-        ctx.stroke();
-        // Tiny barbs
-        ctx.strokeStyle = '#334155';
-        ctx.beginPath();
-        for (let t = 0.25; t <= 0.75; t += 0.25) {
-          const bx = x + 3 + (w - 6) * t;
-          const by = wyL + (wyR - wyL) * t;
-          ctx.moveTo(bx - 1.8, by - 1.8);
-          ctx.lineTo(bx + 1.8, by + 1.8);
-        }
-        ctx.stroke();
-        ctx.strokeStyle = '#64748B';
-      }
-
-      // Left & right weathered timber posts
-      for (const [px, py] of [[x + 2, yL], [x + w - 5, yR]]) {
-        ctx.fillStyle = '#78513A';
-        ctx.fillRect(px, py - h, 4.2, h + 1);
-        ctx.fillStyle = '#A4714D';
-        ctx.fillRect(px, py - h, 1.5, h);
-        ctx.fillStyle = '#4A3122';
-        ctx.fillRect(px, py - h, 4.2, 1.8);
-      }
-
-      drawFeatureLabel(ctx, x + w / 2, midBaseY + 13, obs.label, true);
-    };
-
-    const drawRockStep = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-
-      ctx.fillStyle = 'rgba(30, 41, 59, 0.2)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2 + 2, baseY + 1.5, w * 0.52, 2.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Main flat-topped granite ledge
-      ctx.fillStyle = '#64748B';
-      ctx.beginPath();
-      ctx.moveTo(x - 2, baseY + 1);
-      ctx.lineTo(x + 3, baseY - h);
-      ctx.lineTo(x + w - 4, baseY - h);
-      ctx.lineTo(x + w + 2, baseY + 1);
-      ctx.closePath();
-      ctx.fill();
-
-      // Sunlit upper facet & darker shadow bevel
-      ctx.fillStyle = '#94A3B8';
-      ctx.beginPath();
-      ctx.moveTo(x + 3, baseY - h);
-      ctx.lineTo(x + w - 4, baseY - h);
-      ctx.lineTo(x + w - 8, baseY - h + 6);
-      ctx.lineTo(x + 6, baseY - h + 6);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#475569';
-      ctx.beginPath();
-      ctx.moveTo(x + w * 0.55, baseY - h + 6);
-      ctx.lineTo(x + w - 4, baseY - h);
-      ctx.lineTo(x + w + 2, baseY + 1);
-      ctx.lineTo(x + w * 0.48, baseY + 1);
-      ctx.closePath();
-      ctx.fill();
-
-      // Subtle horizontal rock cleavage lines
-      ctx.strokeStyle = 'rgba(30, 41, 59, 0.35)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x + 5, baseY - h * 0.45);
-      ctx.lineTo(x + w - 8, baseY - h * 0.42);
-      ctx.stroke();
-
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, false);
-    };
-
-    const drawScreePile = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-
-      const stones = [
-        [0.14, 0.25, 0.55, '#64748B'],
-        [0.34, 0.28, 0.85, '#94A3B8'],
-        [0.52, 0.3, 1.0, '#78716C'],
-        [0.72, 0.26, 0.72, '#A8A29E'],
-        [0.88, 0.22, 0.5, '#57534E'],
-      ] as const;
-
-      for (const [rx, rw, rh, col] of stones) {
-        const sx = x + w * rx;
-        const sw = w * rw;
-        const sh = h * rh;
-        ctx.fillStyle = col;
-        ctx.beginPath();
-        ctx.moveTo(sx - sw / 2, baseY + 1);
-        ctx.lineTo(sx - sw * 0.22, baseY - sh);
-        ctx.lineTo(sx + sw * 0.25, baseY - sh * 0.86);
-        ctx.lineTo(sx + sw / 2, baseY + 1);
-        ctx.closePath();
-        ctx.fill();
-      }
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, true);
-    };
-
-    const drawSpoilMound = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const isPenalty = obs.impactType === 'penalty';
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-
-      ctx.fillStyle = 'rgba(66, 38, 18, 0.18)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2 + 2, baseY + 1.5, w * 0.5, 2.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Trapezoidal graded earth mound
-      const topL = x + w * 0.3;
-      const topR = x + w * 0.7;
-      ctx.fillStyle = isPenalty ? '#B5835A' : '#96613A';
-      ctx.beginPath();
-      ctx.moveTo(x, baseY + 1.5);
-      ctx.lineTo(topL, baseY - h);
-      ctx.lineTo(topR, baseY - h);
-      ctx.lineTo(x + w, baseY + 1.5);
-      ctx.closePath();
-      ctx.fill();
-
-      // Sunlit left slope
-      ctx.fillStyle = isPenalty ? '#CF9D72' : '#B77D52';
-      ctx.beginPath();
-      ctx.moveTo(x, baseY + 1.5);
-      ctx.lineTo(topL, baseY - h);
-      ctx.lineTo(x + w * 0.48, baseY - h);
-      ctx.lineTo(x + w * 0.52, baseY + 1.5);
-      ctx.closePath();
-      ctx.fill();
-
-      // Top ridge line & warning stake on tall mounds
-      ctx.strokeStyle = '#784828';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(topL, baseY - h);
-      ctx.lineTo(topR, baseY - h);
-      ctx.stroke();
-
-      if (!isPenalty) {
-        ctx.fillStyle = '#EA580C';
-        ctx.fillRect(x + w * 0.5 - 1, baseY - h - 9, 2, 9);
-        ctx.fillStyle = '#EF4444';
-        ctx.beginPath();
-        ctx.moveTo(x + w * 0.5 + 1, baseY - h - 9);
-        ctx.lineTo(x + w * 0.5 + 8, baseY - h - 6);
-        ctx.lineTo(x + w * 0.5 + 1, baseY - h - 3);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, isPenalty);
-    };
-
-    const drawDumpTruck = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number, animTime: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-      const bounce = Math.sin(animTime * 11 + x * 0.04) * 0.65;
-
-      // Ground shadow + headlight cone
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2, baseY + 1.5, w * 0.48, 2.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.22)';
-      ctx.beginPath();
-      ctx.moveTo(x + 2, baseY - 12 + bounce);
-      ctx.lineTo(x - 32, baseY - 18);
-      ctx.lineTo(x - 32, baseY - 2);
-      ctx.closePath();
-      ctx.fill();
-
-      // Chassis
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(x + 4, baseY - 10 + bounce, w - 7, 5);
-
-      // Front cab (facing left)
-      ctx.fillStyle = '#F59E0B';
-      ctx.beginPath();
-      ctx.moveTo(x + 3, baseY - 10 + bounce);
-      ctx.lineTo(x + 5, baseY - 24 + bounce);
-      ctx.lineTo(x + 21, baseY - 24 + bounce);
-      ctx.lineTo(x + 21, baseY - 10 + bounce);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#BAE6FD';
-      ctx.fillRect(x + 6, baseY - 21 + bounce, 9, 7);
-
-      // Heavy angled dump bed filled with earth
-      ctx.fillStyle = '#78513A';
-      ctx.beginPath();
-      ctx.moveTo(x + 26, baseY - 26 + bounce);
-      ctx.lineTo(x + 44, baseY - 31 + bounce);
-      ctx.lineTo(x + 58, baseY - 26 + bounce);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#D97706';
-      ctx.beginPath();
-      ctx.moveTo(x + 23, baseY - 11 + bounce);
-      ctx.lineTo(x + 23, baseY - 26 + bounce);
-      ctx.lineTo(x + 62, baseY - 26 + bounce);
-      ctx.lineTo(x + 64, baseY - 11 + bounce);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#B45309';
-      ctx.fillRect(x + 32, baseY - 25 + bounce, 2.5, 13);
-      ctx.fillRect(x + 46, baseY - 25 + bounce, 2.5, 13);
-
-      // Beacon light
-      const beaconOn = Math.sin(animTime * 10) > 0;
-      ctx.fillStyle = beaconOn ? '#FDE047' : '#EA580C';
-      ctx.fillRect(x + 12, baseY - 27 + bounce, 4.5, 3);
-
-      // 3 heavy tires
-      for (const wx of [x + 13, x + 39, x + 53]) {
-        ctx.fillStyle = '#0F172A';
-        ctx.beginPath();
-        ctx.arc(wx, baseY - 5.5, 5.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#94A3B8';
-        ctx.beginPath();
-        ctx.arc(wx, baseY - 5.5, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, false);
-    };
-
-    const drawConeBarrier = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2, baseY + 1, w * 0.48, 2.1, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // A-frame legs
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(x + 6, baseY);
-      ctx.lineTo(x + 9, baseY - h);
-      ctx.moveTo(x + w - 6, baseY);
-      ctx.lineTo(x + w - 9, baseY - h);
-      ctx.stroke();
-
-      // Striped orange/white barricade board
-      const barY = baseY - h;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(x + 2, barY, w - 4, 7.5);
-      ctx.fillStyle = '#EA580C';
-      for (let sx = x + 3; sx < x + w - 6; sx += 9) {
-        ctx.beginPath();
-        ctx.moveTo(sx, barY);
-        ctx.lineTo(sx + 4.5, barY);
-        ctx.lineTo(sx + 2.5, barY + 7.5);
-        ctx.lineTo(sx - 2, barY + 7.5);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.strokeStyle = '#9A3412';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x + 2, barY, w - 4, 7.5);
-
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, true);
-    };
-
-    const drawConcreteForm = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2 + 1, baseY + 1.5, w * 0.5, 2.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Reinforced concrete precast block
-      ctx.fillStyle = '#94A3B8';
-      ctx.fillRect(x, baseY - h, w, h + 1);
-      // Sunlit upper lip
-      ctx.fillStyle = '#CBD5E1';
-      ctx.fillRect(x, baseY - h, w, 4.5);
-      // Right shadow panel
-      ctx.fillStyle = '#64748B';
-      ctx.fillRect(x + w * 0.65, baseY - h + 4.5, w * 0.35, h - 3.5);
-      // Orange safety edge strip
-      ctx.fillStyle = '#EA580C';
-      ctx.fillRect(x, baseY - h + 4.5, 4, h - 3.5);
-
-      // Steel formwork vertical ribs & tie-rod holes
-      ctx.strokeStyle = 'rgba(30, 41, 59, 0.32)';
-      ctx.lineWidth = 1;
-      for (const frac of [0.33, 0.66]) {
-        const rx = x + w * frac;
-        ctx.beginPath();
-        ctx.moveTo(rx, baseY - h + 4.5);
-        ctx.lineTo(rx, baseY);
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#334155';
-      for (const frac of [0.2, 0.5, 0.8]) {
-        ctx.beginPath();
-        ctx.arc(x + w * frac, baseY - h * 0.45, 1.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, false);
-    };
-
-    const drawConcreteMixer = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number, animTime: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-      const bounce = Math.sin(animTime * 10 + x * 0.05) * 0.6;
-
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2, baseY + 1.5, w * 0.48, 2.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Headlight beam
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.22)';
-      ctx.beginPath();
-      ctx.moveTo(x + 2, baseY - 12 + bounce);
-      ctx.lineTo(x - 30, baseY - 18);
-      ctx.lineTo(x - 30, baseY - 2);
-      ctx.closePath();
-      ctx.fill();
-
-      // Chassis
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(x + 4, baseY - 10 + bounce, w - 8, 5);
-
-      // Cab (white/blue transit mixer look)
-      ctx.fillStyle = '#F8FAFC';
-      ctx.beginPath();
-      ctx.moveTo(x + 3, baseY - 10 + bounce);
-      ctx.lineTo(x + 6, baseY - 24 + bounce);
-      ctx.lineTo(x + 21, baseY - 24 + bounce);
-      ctx.lineTo(x + 21, baseY - 10 + bounce);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#7DD3FC';
-      ctx.fillRect(x + 7, baseY - 21 + bounce, 9, 7);
-
-      // Rotating striped concrete drum
-      ctx.save();
-      ctx.translate(x + 44, baseY - 21 + bounce);
-      ctx.rotate(-0.18);
-      ctx.fillStyle = '#E2E8F0';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 20, 10.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.clip();
-      const stripeShift = (animTime * 22) % 14;
-      ctx.fillStyle = '#0284C7';
-      for (let sx = -26 + stripeShift; sx < 26; sx += 14) {
-        ctx.fillRect(sx, -14, 5.5, 28);
-      }
-      ctx.restore();
-
-      for (const wx of [x + 13, x + 38, x + 53]) {
-        ctx.fillStyle = '#0F172A';
-        ctx.beginPath();
-        ctx.arc(wx, baseY - 5.5, 5.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#CBD5E1';
-        ctx.beginPath();
-        ctx.arc(wx, baseY - 5.5, 2.3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, false);
-    };
-
-    const drawMaterialPallet = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2, baseY + 1, w * 0.5, 2.1, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Wooden pallet base
-      ctx.fillStyle = '#92400E';
-      ctx.fillRect(x, baseY - 3.5, w, 3.5);
-      // Stacked terracotta bricks
-      ctx.fillStyle = '#C2410C';
-      ctx.fillRect(x + 2, baseY - h, w - 4, h - 3.5);
-      ctx.fillStyle = '#EA580C';
-      ctx.fillRect(x + 2, baseY - h, (w - 4) * 0.55, h - 3.5);
-
-      ctx.strokeStyle = 'rgba(124, 45, 18, 0.55)';
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      for (let by = baseY - h + 4.5; by < baseY - 4; by += 4.5) {
-        ctx.moveTo(x + 2, by);
-        ctx.lineTo(x + w - 2, by);
-      }
-      ctx.stroke();
-
-      // Strapping tape
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-      ctx.fillRect(x + w * 0.28, baseY - h, 2, h - 3.5);
-      ctx.fillRect(x + w * 0.68, baseY - h, 2, h - 3.5);
-
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, true);
-    };
-
-    const drawRebarStack = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2, baseY + 1.5, w * 0.5, 2.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Timber sleepers
-      ctx.fillStyle = '#78350F';
-      ctx.fillRect(x + 6, baseY - 4, 6, 4);
-      ctx.fillRect(x + w - 12, baseY - 4, 6, 4);
-
-      // Bundled steel rebar bars with bright safety caps
-      const barColors = ['#475569', '#64748B', '#334155'];
-      const rows = 4;
-      for (let r = 0; r < rows; r++) {
-        const by = baseY - 5 - r * ((h - 6) / rows);
-        const inset = r * 2.5;
-        ctx.fillStyle = barColors[r % barColors.length];
-        ctx.fillRect(x + inset, by - 3.4, w - inset * 2, 3.4);
-        ctx.fillStyle = '#F97316';
-        ctx.fillRect(x + inset, by - 3.4, 3, 3.4);
-        ctx.fillRect(x + w - inset - 3, by - 3.4, 3, 3.4);
-      }
-
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, false);
-    };
-
-    const drawCraneLoad = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number, animTime: number) => {
-      const cx = obs.x + obs.width / 2;
-      const groundY = getTerrainBaseY(distancePx + cx);
-      const sway = Math.sin(animTime * 2.2 + obs.x * 0.02) * 3.5;
-      const hoverH = obs.droneHoverHeight ?? 24;
-      const loadY = groundY - hoverH;
-
-      // Ground shadow spot below suspended load
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
-      ctx.beginPath();
-      ctx.ellipse(cx + sway * 0.5, groundY + 1, obs.width * 0.36, 2.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Crane hoist cable coming from sky
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(cx, Math.max(0, cachedCameraTopY - 20));
-      ctx.lineTo(cx + sway, loadY - 11);
-      ctx.stroke();
-
-      // Yellow slings & steel hook
-      ctx.strokeStyle = '#FACC15';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(cx + sway, loadY - 11);
-      ctx.lineTo(cx + sway - obs.width * 0.34, loadY - 4);
-      ctx.moveTo(cx + sway, loadY - 11);
-      ctx.lineTo(cx + sway + obs.width * 0.34, loadY - 4);
-      ctx.stroke();
-
-      // Heavy precast concrete beam / steel girder
-      const bw = obs.width;
-      const bh = obs.height;
-      ctx.fillStyle = '#94A3B8';
-      ctx.fillRect(cx + sway - bw / 2, loadY - bh / 2, bw, bh);
-      ctx.fillStyle = '#CBD5E1';
-      ctx.fillRect(cx + sway - bw / 2, loadY - bh / 2, bw, 3.5);
-      ctx.fillStyle = '#EA580C';
-      ctx.fillRect(cx + sway - bw / 2, loadY + bh / 2 - 3, bw, 3);
-
-      drawFeatureLabel(ctx, cx + sway, obs.droneIsOverhead ? loadY - bh / 2 - 6 : groundY + 13, obs.label, false);
-    };
-
-    const drawRoadRoller = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number, animTime: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-      const vib = Math.sin(animTime * 18) * 0.45;
-
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2, baseY + 1.5, w * 0.48, 2.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Heavy steel front compactor drum
-      ctx.fillStyle = '#64748B';
-      ctx.beginPath();
-      ctx.arc(x + 12, baseY - 10, 10, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#CBD5E1';
-      ctx.beginPath();
-      ctx.arc(x + 10, baseY - 12, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Yellow chassis & cab
-      ctx.fillStyle = '#EAB308';
-      ctx.fillRect(x + 16, baseY - 21 + vib, 30, 12);
-      ctx.fillStyle = '#CA8A04';
-      ctx.fillRect(x + 28, baseY - 28 + vib, 16, 8);
-      ctx.fillStyle = '#BAE6FD';
-      ctx.fillRect(x + 30, baseY - 26 + vib, 11, 5.5);
-
-      // Beacon light
-      ctx.fillStyle = Math.sin(animTime * 12) > 0 ? '#FEF08A' : '#EF4444';
-      ctx.fillRect(x + 34, baseY - 31 + vib, 4, 3);
-
-      // Rear heavy rubber wheel
-      ctx.fillStyle = '#0F172A';
-      ctx.beginPath();
-      ctx.arc(x + w - 10, baseY - 8.5, 8.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#FACC15';
-      ctx.beginPath();
-      ctx.arc(x + w - 10, baseY - 8.5, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, false);
-    };
-
-    const drawJerseyBarrier = (ctx: CanvasRenderingContext2D, obs: TerrainFeature, distancePx: number) => {
-      const x = obs.x;
-      const w = obs.width;
-      const h = obs.height;
-      const baseY = getTerrainBaseY(distancePx + x + w / 2);
-
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.beginPath();
-      ctx.ellipse(x + w / 2 + 1, baseY + 1.5, w * 0.5, 2.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Trapezoidal concrete New Jersey profile
-      ctx.fillStyle = '#CBD5E1';
-      ctx.beginPath();
-      ctx.moveTo(x, baseY + 1);
-      ctx.lineTo(x + w * 0.16, baseY - h * 0.35);
-      ctx.lineTo(x + w * 0.28, baseY - h);
-      ctx.lineTo(x + w * 0.72, baseY - h);
-      ctx.lineTo(x + w * 0.84, baseY - h * 0.35);
-      ctx.lineTo(x + w, baseY + 1);
-      ctx.closePath();
-      ctx.fill();
-
-      // Shadow right bevel
-      ctx.fillStyle = '#94A3B8';
-      ctx.beginPath();
-      ctx.moveTo(x + w * 0.55, baseY - h);
-      ctx.lineTo(x + w * 0.72, baseY - h);
-      ctx.lineTo(x + w * 0.84, baseY - h * 0.35);
-      ctx.lineTo(x + w, baseY + 1);
-      ctx.lineTo(x + w * 0.55, baseY + 1);
-      ctx.closePath();
-      ctx.fill();
-
-      // Red/white reflective chevron cap
-      ctx.fillStyle = '#EF4444';
-      ctx.fillRect(x + w * 0.28, baseY - h, w * 0.44, 4);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(x + w * 0.42, baseY - h, w * 0.16, 4);
-
-      drawFeatureLabel(ctx, x + w / 2, baseY + 13, obs.label, false);
-    };
-
     const renderFrame = () => {
       const ctx = cachedCtx;
       if (!ctx) return;
@@ -3964,65 +3019,34 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.translate(0, -cachedCameraTopY);
 
       const sim = simRef.current;
-      const stage = stageRef.current;
-      const cycleIdx = isEndlessStage(stage)
-        ? Math.floor((sim.distancePx / PX_PER_METER) / 500) % 4
-        : 0;
-      const isNight = isEndlessStage(stage) && cycleIdx === 3;
 
-      // Gentle single damped horizontal recoil on stumble impact
+      // Gentle single damped horizontal recoil on stumble impact (no harsh eye-fatiguing shake)
       if (sim.screenShakeTimer > 0) {
         const sp = 1 - Math.min(1, sim.screenShakeTimer / 0.18);
         const sx = Math.sin(sp * Math.PI * 2) * (1 - sp) * -1.6;
         ctx.translate(sx, 0);
       }
 
-      // 1. Pre-cached stage biome sky gradient (Stage 6 cycles Morning -> Sunset -> Dusk -> Night every 500m)
-      ctx.fillStyle =
-        isEndlessStage(stage) && endlessCycleSkyGrads[cycleIdx]
-          ? endlessCycleSkyGrads[cycleIdx]
-          : stageSkyGrads[stage] || '#DCECF8';
+      // Serene daylight outdoor sky backdrop
+      ctx.fillStyle = cachedSkyGrad || '#DCECF8';
       ctx.fillRect(0, 0, logicalW, LOGICAL_H);
 
-      // Sun / Moon & subtle night stars
+      // Soft warm sun & airy atmospheric halo in upper-right sky
       const sunX = logicalW * 0.8;
       const sunY = Math.max(46, cachedCameraTopY + 44);
-      if (isNight) {
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
-        for (let si = 0; si < 12; si++) {
-          const sx = ((si * 67 + 25) % logicalW);
-          const sy = cachedCameraTopY + 14 + ((si * 31) % 72);
-          ctx.fillRect(sx, sy, 1.8, 1.8);
-        }
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.18)';
-        ctx.beginPath();
-        ctx.arc(sunX, sunY, 26, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#F1F5F9';
-        ctx.beginPath();
-        ctx.arc(sunX, sunY, 13, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillStyle = isEndlessStage(stage) && cycleIdx === 1
-          ? 'rgba(253, 210, 140, 0.42)'
-          : 'rgba(255, 249, 224, 0.42)';
-        ctx.beginPath();
-        ctx.arc(sunX, sunY, 32, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255, 252, 238, 0.92)';
-        ctx.beginPath();
-        ctx.arc(sunX, sunY, 16, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.fillStyle = 'rgba(255, 249, 224, 0.42)';
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 252, 238, 0.92)';
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 16, 0, Math.PI * 2);
+      ctx.fill();
 
-      // Soft drifting parallax clouds
+      // Soft drifting parallax clouds (pure flat rounded silhouettes = silky smooth)
       const cloudSpan = logicalW + 220;
       const cloudShift = sim.distancePx * 0.04;
-      ctx.fillStyle = isNight
-        ? 'rgba(148, 163, 184, 0.18)'
-        : isEndlessStage(stage) && cycleIdx === 1
-          ? 'rgba(255, 237, 213, 0.55)'
-          : 'rgba(255, 255, 255, 0.72)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
       for (let ci = 0; ci < 3; ci++) {
         const rawX = ((ci * 210 + 90) - cloudShift) % cloudSpan;
         const cx = rawX < -90 ? rawX + cloudSpan : rawX;
@@ -4035,103 +3059,46 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         ctx.fill();
       }
 
-      // 2. Far mountain silhouette (0.08x parallax, tinted per biome)
-      const farColor = isNight
-        ? '#1E293B'
-        : stage === 1
-          ? '#B8CFE3'
-          : stage === 2
-            ? '#B5A894'
-            : stage === 3
-              ? '#B6C6D6'
-              : '#94A3B8';
+      // Far misty mountain silhouette (0.08x parallax, world-locked)
       const farStep = 24;
       const farDist = sim.distancePx * 0.08;
       const farStart = Math.floor(farDist / farStep) * farStep;
       const farEnd = farDist + logicalW + farStep;
-      ctx.fillStyle = farColor;
+      ctx.fillStyle = '#B8CFE3';
       ctx.beginPath();
       ctx.moveTo(-farStep, LOGICAL_H);
       for (let wx = farStart; wx <= farEnd; wx += farStep) {
-        const amp = stage === 2 ? 1.3 : stage === 1 ? 0.85 : 1;
         const ridgeH =
-          (42 + Math.sin(wx * 0.0085) * 22 + Math.sin(wx * 0.021 + 1.4) * 12) * amp;
+          42 + Math.sin(wx * 0.0085) * 22 + Math.sin(wx * 0.021 + 1.4) * 12;
         ctx.lineTo(wx - farDist, BASE_GROUND_Y - ridgeH);
       }
       ctx.lineTo(logicalW + farStep, LOGICAL_H);
       ctx.closePath();
       ctx.fill();
 
-      // 3. Signature themed mid-ground parallax silhouettes (0.18x world-locked)
-      const midDist = sim.distancePx * 0.18;
-      if (stage === 3) {
-        // Hareketli Engeller: active construction site with buildings & tower cranes
-        const bldgSpan = 120;
-        const bldgStart = Math.floor(midDist / bldgSpan) * bldgSpan;
-        for (let wx = bldgStart; wx <= midDist + logicalW + bldgSpan; wx += bldgSpan) {
-          const bx = wx - midDist;
-          const idx = Math.abs(Math.floor(wx / bldgSpan));
-          const bh = 48 + (idx % 3) * 22;
-          const bw = 46 + (idx % 2) * 14;
-          ctx.fillStyle = '#CBD5E1';
-          ctx.fillRect(bx, BASE_GROUND_Y - bh, bw, bh);
-          ctx.fillStyle = '#94A3B8';
-          for (let fy = BASE_GROUND_Y - bh + 8; fy < BASE_GROUND_Y - 6; fy += 11) {
-            ctx.fillRect(bx + 5, fy, bw - 10, 4.5);
-          }
-          if (idx % 2 === 0) {
-            const cx = bx + bw + 14;
-            const ch = bh + 32;
-            ctx.fillStyle = '#EAB308';
-            ctx.fillRect(cx, BASE_GROUND_Y - ch, 3, ch);
-            ctx.fillRect(cx - 22, BASE_GROUND_Y - ch, 48, 2.5);
-            ctx.fillStyle = '#64748B';
-            ctx.fillRect(cx - 20, BASE_GROUND_Y - ch + 2.5, 1.2, 16);
-          }
-        }
-      } else if (stage === 4) {
-        // Sürekli Artan Hız (∞): highway viaduct piers & arched tunnel hills
-        const pierSpan = 180;
-        const pierStart = Math.floor(midDist / pierSpan) * pierSpan;
-        ctx.fillStyle = isNight ? '#334155' : '#8592A6';
-        ctx.fillRect(0, BASE_GROUND_Y - 46, logicalW, 7);
-        for (let wx = pierStart; wx <= midDist + logicalW + pierSpan; wx += pierSpan) {
-          const px = wx - midDist;
-          ctx.fillStyle = isNight ? '#273449' : '#64748B';
-          ctx.fillRect(px + 20, BASE_GROUND_Y - 39, 10, 39);
-          if (Math.abs(Math.floor(wx / pierSpan)) % 2 === 1) {
-            ctx.fillStyle = isNight ? '#1E293B' : '#738294';
-            ctx.beginPath();
-            ctx.arc(px + 100, BASE_GROUND_Y, 44, Math.PI, 0);
-            ctx.fill();
-            ctx.fillStyle = '#0F172A';
-            ctx.beginPath();
-            ctx.arc(px + 100, BASE_GROUND_Y, 17, Math.PI, 0);
-            ctx.fill();
-          }
-        }
-      } else {
-        // B1 rolling meadow foothills, B2 terraced cut-and-fill slopes
-        const nearStep = 18;
-        const nearDist = sim.distancePx * 0.2;
-        const nearStart = Math.floor(nearDist / nearStep) * nearStep;
-        const nearEnd = nearDist + logicalW + nearStep;
-        ctx.fillStyle = stage === 1 ? '#9EBCCB' : '#B59B7C';
-        ctx.beginPath();
-        ctx.moveTo(-nearStep, LOGICAL_H);
-        for (let wx = nearStart; wx <= nearEnd; wx += nearStep) {
-          const rawH =
-            18 + Math.sin(wx * 0.013 + 0.8) * 12 + Math.cos(wx * 0.029) * 6;
-          const hillH = stage === 2 ? Math.round(rawH / 8) * 8 : rawH;
-          ctx.lineTo(wx - nearDist, BASE_GROUND_Y - hillH);
-        }
-        ctx.lineTo(logicalW + nearStep, LOGICAL_H);
-        ctx.closePath();
-        ctx.fill();
+      // Near rolling foothills silhouette (0.2x parallax, world-locked)
+      const nearStep = 18;
+      const nearDist = sim.distancePx * 0.2;
+      const nearStart = Math.floor(nearDist / nearStep) * nearStep;
+      const nearEnd = nearDist + logicalW + nearStep;
+      ctx.fillStyle = '#9EBCCB';
+      ctx.beginPath();
+      ctx.moveTo(-nearStep, LOGICAL_H);
+      for (let wx = nearStart; wx <= nearEnd; wx += nearStep) {
+        const hillH =
+          18 + Math.sin(wx * 0.013 + 0.8) * 12 + Math.cos(wx * 0.029) * 6;
+        ctx.lineTo(wx - nearDist, BASE_GROUND_Y - hillH);
       }
+      ctx.lineTo(logicalW + nearStep, LOGICAL_H);
+      ctx.closePath();
+      ctx.fill();
 
-      // 4. Layered ground cutaway aligned to world coordinates
-      ctx.fillStyle = stageSoilGrads[stage] || '#B3A287';
+      // Warm layered earth cutaway band aligned to world coordinates
+      if (cachedSoilGrad) {
+        ctx.fillStyle = cachedSoilGrad;
+      } else {
+        ctx.fillStyle = '#B3A287';
+      }
       const soilStep = 10;
       const soilStartWorldX = Math.floor(sim.distancePx / soilStep) * soilStep;
       const soilEndWorldX = sim.distancePx + logicalW + soilStep;
@@ -4145,7 +3112,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
       ctx.fill();
 
       // Subtle geological subsoil strata lines pinned to world coordinates
-      ctx.strokeStyle = stage === 4 ? 'rgba(255, 255, 255, 0.06)' : 'rgba(71, 56, 38, 0.14)';
+      ctx.strokeStyle = 'rgba(71, 56, 38, 0.14)';
       ctx.lineWidth = 1;
       const strataStep = 16;
       const strataStartWorldX = Math.floor(sim.distancePx / strataStep) * strataStep;
@@ -4181,18 +3148,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         cutRanges.sort((a, b) => a[0] - b[0]);
       }
 
-      // Themed top surface lip colors per stage
-      const lipDark =
-        stage === 1 ? '#4E7D34'
-          : stage === 2 ? '#7D512D'
-            : stage === 3 ? '#475569'
-              : '#1E293B';
-      const lipLight =
-        stage === 1 ? '#76B04E'
-          : stage === 2 ? '#B57B4C'
-            : stage === 3 ? '#94A3B8'
-              : '#334155';
-
       let segmentStart = 0;
       const groundStep = 8;
       const drawGroundSegment = (x0: number, x1: number) => {
@@ -4205,12 +3160,13 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           ctx.lineTo(wx - sim.distancePx, getTerrainBaseY(wx));
         }
         ctx.lineTo(x1, getTerrainBaseY(endWorld));
+        // Natural lush grass turf lip above warm earth cutaway
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        ctx.strokeStyle = lipDark;
-        ctx.lineWidth = 4.6;
+        ctx.strokeStyle = '#4E7D34';
+        ctx.lineWidth = 4.5;
         ctx.stroke();
-        ctx.strokeStyle = lipLight;
+        ctx.strokeStyle = '#76B04E';
         ctx.lineWidth = 2.2;
         ctx.stroke();
       };
@@ -4229,55 +3185,29 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         drawGroundSegment(segmentStart, logicalW);
       }
 
-      // Highway yellow dashed center marks on endless Stage 4 (zero setLineDash!)
-      if (stage === 4) {
-        ctx.strokeStyle = '#FACC15';
-        ctx.lineWidth = 2;
-        const dashStep = 34;
-        const firstDash = Math.ceil(sim.distancePx / dashStep) * dashStep;
-        const endDash = sim.distancePx + logicalW;
-        ctx.beginPath();
-        for (let wx = firstDash; wx < endDash; wx += dashStep) {
-          const dx0 = wx - sim.distancePx;
-          let inCut = false;
-          for (let ci = 0; ci < cutRanges.length; ci++) {
-            if (dx0 + 16 >= cutRanges[ci][0] && dx0 <= cutRanges[ci][1]) {
-              inCut = true;
-              break;
-            }
-          }
-          if (!inCut) {
-            const dy = getTerrainBaseY(wx + 8) + 8;
-            ctx.moveTo(dx0, dy);
-            ctx.lineTo(dx0 + 14, dy);
+      // Subtle station ticks tucked neatly underneath the turf lip
+      ctx.strokeStyle = 'rgba(71, 56, 38, 0.28)';
+      ctx.lineWidth = 1;
+      const tickStep = 28;
+      const firstTickWorld = Math.ceil(sim.distancePx / tickStep) * tickStep;
+      const endTickWorld = sim.distancePx + logicalW;
+      ctx.beginPath();
+      for (let wx = firstTickWorld; wx < endTickWorld; wx += tickStep) {
+        const tx = wx - sim.distancePx;
+        let inCut = false;
+        for (let ci = 0; ci < cutRanges.length; ci++) {
+          if (tx >= cutRanges[ci][0] && tx <= cutRanges[ci][1]) {
+            inCut = true;
+            break;
           }
         }
-        ctx.stroke();
-      } else {
-        // Subtle station ticks tucked neatly underneath the turf lip
-        ctx.strokeStyle = 'rgba(71, 56, 38, 0.28)';
-        ctx.lineWidth = 1;
-        const tickStep = 28;
-        const firstTickWorld = Math.ceil(sim.distancePx / tickStep) * tickStep;
-        const endTickWorld = sim.distancePx + logicalW;
-        ctx.beginPath();
-        for (let wx = firstTickWorld; wx < endTickWorld; wx += tickStep) {
-          const tx = wx - sim.distancePx;
-          let inCut = false;
-          for (let ci = 0; ci < cutRanges.length; ci++) {
-            if (tx >= cutRanges[ci][0] && tx <= cutRanges[ci][1]) {
-              inCut = true;
-              break;
-            }
-          }
-          if (!inCut) {
-            const ty = getTerrainBaseY(wx) + 3;
-            ctx.moveTo(tx, ty);
-            ctx.lineTo(tx, ty + 4.5);
-          }
+        if (!inCut) {
+          const ty = getTerrainBaseY(wx) + 3;
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(tx, ty + 4.5);
         }
-        ctx.stroke();
       }
+      ctx.stroke();
 
       // Draw all terrain features
       for (let i = 0; i < sim.features.length; i++) {
@@ -4324,45 +3254,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             break;
           case 'drone':
             drawMappingDrone(ctx, f, sim.distancePx, sim.animTime);
-            break;
-          case 'wire_fence':
-            drawWireFence(ctx, f, sim.distancePx);
-            break;
-          case 'rock_step':
-            drawRockStep(ctx, f, sim.distancePx);
-            break;
-          case 'scree':
-            drawScreePile(ctx, f, sim.distancePx);
-            break;
-          case 'spoil_mound':
-            drawSpoilMound(ctx, f, sim.distancePx);
-            break;
-          case 'dump_truck':
-            drawDumpTruck(ctx, f, sim.distancePx, sim.animTime);
-            break;
-          case 'cone_barrier':
-            drawConeBarrier(ctx, f, sim.distancePx);
-            break;
-          case 'concrete_form':
-            drawConcreteForm(ctx, f, sim.distancePx);
-            break;
-          case 'concrete_mixer':
-            drawConcreteMixer(ctx, f, sim.distancePx, sim.animTime);
-            break;
-          case 'material_pallet':
-            drawMaterialPallet(ctx, f, sim.distancePx);
-            break;
-          case 'rebar_stack':
-            drawRebarStack(ctx, f, sim.distancePx);
-            break;
-          case 'crane_load':
-            drawCraneLoad(ctx, f, sim.distancePx, sim.animTime);
-            break;
-          case 'road_roller':
-            drawRoadRoller(ctx, f, sim.distancePx, sim.animTime);
-            break;
-          case 'jersey_barrier':
-            drawJerseyBarrier(ctx, f, sim.distancePx);
             break;
         }
       }
@@ -4643,33 +3534,24 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
           rafId = requestAnimationFrame(tick);
           return;
         }
-        const { speed: nextSpeed, phase: nextTempoPhase, endlessPressure } = getStageTempoSpeed(
-          stageRef.current,
-          sim.distancePx
-        );
-        sim.speed = nextSpeed;
+        const cfg = STAGE_SPEEDS[stageRef.current];
+        const endlessMeters = sim.distancePx / PX_PER_METER;
+        const endlessPressure = endless
+          ? Math.min(1, Math.max(0, (endlessMeters - 1400) / 2200))
+          : 0;
         if (endless) {
-          const endlessMeters = sim.distancePx / PX_PER_METER;
-          const waveIndex = Math.floor(endlessMeters / 500);
-          if (waveIndex > sim.lastEndlessWaveIndex) {
-            sim.lastEndlessWaveIndex = waveIndex;
-            if (sim.noticeTimer <= 0) {
-              setPhaseNotice(`${waveIndex * 500} m · ${tRef.current('Yeni Tempo Dalgası')}`);
-              sim.noticeTimer = 1.5;
-            }
-          }
-        } else if (nextTempoPhase > sim.tempoPhase) {
-          sim.tempoPhase = nextTempoPhase;
-          if (sim.noticeTimer <= 0) {
-            const labelKey =
-              nextTempoPhase === 1
-                ? 'Tempo Artıyor'
-                : nextTempoPhase === 2
-                  ? 'Doruk Tempo'
-                  : 'Final Düzlüğü';
-            setPhaseNotice(tRef.current(labelKey));
-            sim.noticeTimer = 1.35;
-          }
+          // Briskly ramp through 1600 m, then keep accelerating past the old plateau until reflexes give out
+          const rampMeters = ENDLESS_RAMP_DISTANCE_PX / PX_PER_METER;
+          sim.speed =
+            endlessMeters <= rampMeters
+              ? cfg.start + (cfg.end - cfg.start) * (endlessMeters / rampMeters)
+              : Math.min(
+                  ENDLESS_OVERDRIVE_SPEED_MAX,
+                  cfg.end + (endlessMeters - rampMeters) * 0.105
+                );
+        } else {
+          const stageProgress = Math.min(1, Math.max(0, sim.distancePx / STAGE_DISTANCE_PX));
+          sim.speed = cfg.start + (cfg.end - cfg.start) * stageProgress;
         }
 
         const dx = sim.speed * dt;
@@ -4739,26 +3621,14 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         );
         for (let i = 0; i < sim.features.length; i++) {
           const f = sim.features[i];
-          if (
-            f.kind === 'pickup' ||
-            f.kind === 'drone' ||
-            f.kind === 'dump_truck' ||
-            f.kind === 'concrete_mixer' ||
-            f.kind === 'road_roller'
-          ) {
+          if (f.kind === 'pickup' || f.kind === 'drone') {
             const speedMult =
-              f.kind === 'pickup'
-                ? endless ? 1.18 : 1.16
-                : f.kind === 'drone'
-                  ? endless ? 1.13 : 1.12
-                  : f.kind === 'road_roller'
-                    ? 1.08
-                    : 1.1;
+              f.kind === 'pickup' ? (endless ? 1.18 : 1.16) : endless ? 1.13 : 1.12;
             const proposedX = f.x - dx * speedMult;
             const prev = i > 0 ? sim.features[i - 1] : null;
             if (prev) {
               const minAllowedX = prev.x + prev.width + minMovingGap;
-              // Never let fast-moving vehicles/drones eat the safe gap behind the previous obstacle
+              // Never let fast-moving pickup/drone eat the safe gap behind the previous obstacle
               f.x = f.x <= minAllowedX ? f.x - dx : Math.max(proposedX, minAllowedX);
             } else {
               f.x = proposedX;
@@ -4994,112 +3864,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   hitReason = 'drone';
                   hitFeature = f;
                 }
-              } else if (f.kind === 'wire_fence') {
-                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                if (poleFootY > localY - f.height + 3) {
-                  hitImpact = 'penalty';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'rock_step') {
-                const localY = getTerrainBaseY(sim.distancePx + poleX);
-                const topY = localY - f.height;
-                if (poleFootY > topY + 7) {
-                  hitImpact = 'life';
-                  hitReason = 'obstacle';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'scree') {
-                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                if (poleFootY > localY - f.height + 2) {
-                  hitImpact = 'penalty';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'spoil_mound') {
-                const tRatio = Math.max(0, Math.min(1, (poleX - f.x) / f.width));
-                const localY = getTerrainBaseY(sim.distancePx + poleX);
-                const surfaceY = localY - getTrapezoidHeightAtRatio(tRatio, f.height, f.plateauRatio || 0.34) + 3;
-                if (poleFootY > surfaceY) {
-                  hitImpact = f.impactType;
-                  hitReason = 'obstacle';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'dump_truck') {
-                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                if (
-                  poleRight >= f.x + 5 &&
-                  poleLeft <= f.x + f.width - 5 &&
-                  poleFootY > localY - f.height + 5
-                ) {
-                  hitImpact = 'life';
-                  hitReason = 'truck';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'cone_barrier' || f.kind === 'material_pallet') {
-                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                if (poleFootY > localY - f.height + 3) {
-                  hitImpact = 'penalty';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'concrete_mixer') {
-                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                if (
-                  poleRight >= f.x + 5 &&
-                  poleLeft <= f.x + f.width - 5 &&
-                  poleFootY > localY - f.height + 5
-                ) {
-                  hitImpact = 'life';
-                  hitReason = 'mixer';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'rebar_stack') {
-                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                if (poleFootY > localY - f.height + 4) {
-                  hitImpact = 'life';
-                  hitReason = 'rebar';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'crane_load') {
-                const cx = f.x + f.width / 2;
-                const groundY = getTerrainBaseY(sim.distancePx + cx);
-                const sway = Math.sin(sim.animTime * 2.2 + f.x * 0.02) * 3.5;
-                const loadY = groundY - (f.droneHoverHeight ?? 24);
-                const lLeft = cx + sway - f.width / 2 + 2;
-                const lRight = cx + sway + f.width / 2 - 2;
-                const lTop = loadY - f.height / 2;
-                const lBot = loadY + f.height / 2;
-                if (poleRight >= lLeft && poleLeft <= lRight && poleFootY > lTop && poleHeadY < lBot) {
-                  hitImpact = 'life';
-                  hitReason = 'crane';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'road_roller') {
-                const localY = getTerrainBaseY(distancePxAtCenter(sim.distancePx, f));
-                if (
-                  poleRight >= f.x + 4 &&
-                  poleLeft <= f.x + f.width - 4 &&
-                  poleFootY > localY - f.height + 5
-                ) {
-                  hitImpact = 'life';
-                  hitReason = 'roller';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'jersey_barrier') {
-                const tRatio = Math.max(0, Math.min(1, (poleX - f.x) / f.width));
-                const localY = getTerrainBaseY(sim.distancePx + poleX);
-                const surfaceY = localY - getTrapezoidHeightAtRatio(tRatio, f.height, 0.44) + 3;
-                if (poleFootY > surfaceY) {
-                  hitImpact = 'life';
-                  hitReason = 'barrier';
-                  hitFeature = f;
-                }
-              } else if (f.kind === 'concrete_form') {
-                const localY = getTerrainBaseY(sim.distancePx + poleX);
-                const topY = localY - f.height;
-                if (poleFootY > topY + 7) {
-                  hitImpact = 'life';
-                  hitReason = 'wall';
-                  hitFeature = f;
-                }
               }
 
               if (hitImpact) break;
@@ -5226,12 +3990,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
             sim.screenShakeTimer = 0.18;
 
             // Rewind smoothly behind the lethal obstacle so the player MUST clear it (no ghosting through!)
-            const isMovingHazard =
-              hitFeature?.kind === 'pickup' ||
-              hitFeature?.kind === 'drone' ||
-              hitFeature?.kind === 'dump_truck' ||
-              hitFeature?.kind === 'concrete_mixer' ||
-              hitFeature?.kind === 'road_roller';
+            const isMovingHazard = hitFeature?.kind === 'pickup' || hitFeature?.kind === 'drone';
             const runUpPx = isMovingHazard
               ? Math.round(Math.max(165, Math.min(265, sim.speed * 0.75)))
               : Math.round(Math.max(130, Math.min(215, sim.speed * 0.62)));
@@ -5319,18 +4078,6 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
         return t('Engel Aşılamadı (0 Puan)');
       case 'wall':
         return t('Duvara Çarptın');
-      case 'truck':
-        return t('Kamyona Çarptın');
-      case 'mixer':
-        return t('Beton Mikserine Çarptın');
-      case 'roller':
-        return t('Silindire Çarptın');
-      case 'crane':
-        return t('Vinç Yüküne Çarptın');
-      case 'rebar':
-        return t('Demir Donatıya Takıldın');
-      case 'barrier':
-        return t('Bariyere Çarptın');
       default:
         return t('Engele Takıldın');
     }
@@ -5959,20 +4706,17 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     <p className="text-sm font-black text-slate-900">
                       {t('Arazi Koşusu')} ·{' '}
                       {isEndlessStage(currentStage)
-                        ? `${t('Bölüm')} ${ENDLESS_STAGE} (∞)`
+                        ? `${t('Bölüm')} 5 (∞)`
                         : `${t('Bölüm')} ${currentStage}/${TOTAL_STAGES}`}
                     </p>
-                    <p className="text-[11px] font-bold text-blue-700 mt-0.5">
-                      {t(STAGE_THEME_NAMES[currentStage])}
-                    </p>
-                    <p className="text-[10.5px] font-medium text-slate-600 mt-1 leading-relaxed">
+                    <p className="text-[11px] font-medium text-slate-600 mt-1 leading-relaxed">
                       {isEndlessStage(currentStage)
-                        ? t('4. bölüm sonsuzdur. Sürekli artan hızda canlarınız bitene kadar koşun.')
-                        : t('1000 m sonundaki GNSS pilye noktasına ulaşıp alıcıyı sökün (+1 can). 4. bölüm sonsuzdur.')}
+                        ? t('5. bölüm sonsuzdur. Canlarınız bitene kadar koşup en yüksek puanı yapın.')
+                        : t('1000 m sonundaki GNSS pilye noktasına ulaşıp alıcıyı sökün (+1 can). 5. bölüm sonsuzdur.')}
                     </p>
 
-                    <div className="grid grid-cols-4 gap-1.5 mt-2.5">
-                      {([1, 2, 3, 4] as StageNumber[]).map((st) => {
+                    <div className="grid grid-cols-5 gap-1.5 mt-2.5">
+                      {([1, 2, 3, 4, 5] as StageNumber[]).map((st) => {
                         const unlocked = st <= maxUnlockedStage;
                         const selected = st === currentStage;
                         const endlessBtn = isEndlessStage(st);
@@ -5987,8 +4731,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                               setCurrentStage(st);
                               needsStaticRenderRef.current = true;
                             }}
-                            title={`${t('Bölüm')} ${st} · ${t(STAGE_THEME_NAMES[st])}`}
-                            aria-label={`${t('Bölüm')} ${st} · ${t(STAGE_THEME_NAMES[st])}`}
+                            title={endlessBtn ? t('5. Bölüm · Sonsuz') : `${t('Bölüm')} ${st}`}
+                            aria-label={endlessBtn ? t('5. Bölüm · Sonsuz') : `${t('Bölüm')} ${st}`}
                             className={`py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors ${
                               selected
                                 ? 'bg-slate-800 text-white border-slate-800'
@@ -6129,8 +4873,8 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           }
                           className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer whitespace-nowrap"
                         >
-                          {currentStage === TOTAL_STAGES - 1
-                            ? `${t('Sonraki Bölüm')} (${ENDLESS_STAGE} · ∞)`
+                          {currentStage === 4
+                            ? `${t('Sonraki Bölüm')} (5 · ∞)`
                             : `${t('Sonraki Bölüm')} (${currentStage + 1}/${TOTAL_STAGES})`}
                         </button>
                       ) : (
@@ -6167,7 +4911,7 @@ const TopoContourGameModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       <span>
                         {t('Bölüm')}{' '}
                         <strong className="text-slate-900">
-                          {isEndlessStage(currentStage) ? `${ENDLESS_STAGE} (∞)` : currentStage}
+                          {isEndlessStage(currentStage) ? '5 (∞)' : currentStage}
                         </strong>
                       </span>
                       <span aria-hidden="true">·</span>
