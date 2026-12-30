@@ -1096,7 +1096,32 @@ export const trToEnMap: Record<string, string> = {
   "Nokta Açıklaması": "Point Note",
   "Nokta ile ilgili not veya açıklama yazın...": "Write a note or description for this point...",
   "Kaydet": "Save",
-  "Navigasyona Git": "Navigate"
+  "Navigasyona Git": "Navigate",
+  "Tökezledin! Engeli aş": "You stumbled! Clear the obstacle",
+  "Son şans! Engeli aş!": "Last chance! Clear the obstacle!",
+  "Engel Aşılamadı (0 Puan)": "Obstacle Not Cleared (0 Pts)",
+  "Tempo Artıyor": "Tempo Rising",
+  "Doruk Tempo": "Peak Tempo",
+  "Final Düzlüğü": "Final Stretch",
+  "Yeni Tempo Dalgası": "New Tempo Wave",
+  "Düz Sakin Arazi": "Flat Calm Terrain",
+  "Engebeli Arazi": "Rugged Terrain",
+  "Kazı - Dolgu Sahası": "Cut & Fill Site",
+  "Baraj İnşaatı Sahası": "Dam Construction Site",
+  "Konut İnşaatı Sahası": "Housing Construction Site",
+  "Otoyol & Tünel · Sonsuz": "Highway & Tunnel · Endless",
+  "Basit Engeller": "Simple Obstacles",
+  "Sabit Tehlikeli Engeller": "Static Hazards",
+  "Hareketli Engeller": "Moving Obstacles",
+  "Sürekli Artan Hız · Sonsuz": "Escalating Speed · Endless",
+  "4. bölüm sonsuzdur. Sürekli artan hızda canlarınız bitene kadar koşun.": "Stage 4 is endless. Run with continuously increasing speed until your lives run out.",
+  "1000 m sonundaki GNSS pilye noktasına ulaşıp alıcıyı sökün (+1 can). 4. bölüm sonsuzdur.": "Reach the GNSS pillar at 1000 m and remove the receiver (+1 life). Stage 4 is endless.",
+  "Kamyona Çarptın": "Hit a Dump Truck",
+  "Beton Mikserine Çarptın": "Hit a Concrete Mixer",
+  "Silindire Çarptın": "Hit a Road Roller",
+  "Vinç Yüküne Çarptın": "Hit a Crane Load",
+  "Demir Donatıya Takıldın": "Hit Steel Rebar",
+  "Bariyere Çarptın": "Hit a Barrier"
 };
 
 /**
